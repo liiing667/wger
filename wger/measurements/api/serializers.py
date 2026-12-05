@@ -18,6 +18,9 @@ import json
 from collections.abc import Mapping
 from decimal import Decimal
 
+# Django
+from django.db import transaction
+
 # Third Party
 from rest_framework import serializers
 
@@ -270,7 +273,7 @@ class CategorySerializer(serializers.ModelSerializer):
             return
 
         try:
-            validate_calculation(
+            data['dynamic_params'] = validate_calculation(
                 dynamic_type=dynamic_type,
                 dynamic_params=dynamic_params,
                 metric_type=metric_type,
@@ -308,12 +311,15 @@ class CategorySerializer(serializers.ModelSerializer):
         """
         return context_user_id(self.context)
 
+    @transaction.atomic
     def create(self, validated_data):
         """
-        Derives the key of a typed category and fills a group with components
+        Derives the key of a typed category, makes a dynamic calculation
+        idempotent on its business key and fills a group with components
         """
         metric_type = validated_data.get('metric_type', MetricType.CUSTOM)
-        user_id = validated_data.get('user_id') or getattr(validated_data.get('user'), 'pk', None)
+        user = validated_data.pop('user', None)
+        user_id = validated_data.pop('user_id', None) or getattr(user, 'pk', None)
 
         # The key of a typed category is not a free parameter, it follows from
         # owner and type, so a key the payload brought is overwritten rather
@@ -322,10 +328,30 @@ class CategorySerializer(serializers.ModelSerializer):
         if Category.has_deterministic_id(metric_type) and user_id:
             validated_data['id'] = Category.deterministic_id(user_id, metric_type)
 
-        category = super().create(validated_data)
+        dynamic_type = validated_data.get('dynamic_type', Category.DynamicType.NONE)
+        if dynamic_type != Category.DynamicType.NONE and user_id:
+            # Two clients can pass the duplicate check at the same time. Look
+            # the category up on its business key and let the database resolve
+            # the race: a redelivered or concurrent write returns the row that
+            # won instead of creating a second series.
+            lookup = {
+                'user_id': user_id,
+                'dynamic_type': dynamic_type,
+                'dynamic_params': validated_data.get('dynamic_params', {}),
+            }
+            defaults = dict(validated_data)
+            for field in lookup:
+                defaults.pop(field, None)
+            category, _ = Category.objects.get_or_create(**lookup, defaults=defaults)
+        else:
+            if user_id is not None:
+                validated_data['user_id'] = user_id
+            category = super().create(validated_data)
+
         category.create_components()
         return category
 
+    @transaction.atomic
     def update(self, instance, validated_data):
         """
         Fills in the components a group is missing

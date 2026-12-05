@@ -35,6 +35,10 @@ Progression requirements can now reference the top of the prescribed range via t
 
 ### Bug fixes
 
+* Calculated measurement categories now treat omitted parameters and the same
+  values written out explicitly as one configuration. Concurrent saves of the
+  same calculation share one category, and a failed recalculation no longer
+  leaves a partly written series.
 * All 1RM estimates (calculated "1RM" and "1RM total" measurements, personal
   record trophies, routine statistics) now share one calculation. The reps in
   reserve of a set now also raise the estimate of the calculated measurements,

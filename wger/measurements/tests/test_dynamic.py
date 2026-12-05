@@ -486,6 +486,101 @@ class DuplicateCalculationTestCase(DynamicMeasurementTestCase):
 
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
 
+    def test_omitted_default_is_the_same_configuration(self):
+        """
+        Leaving max_reps out and writing the default back describe one series
+        """
+        first = self.create(
+            {
+                'unit': 'kg',
+                'dynamic_type': 'ONE_REP_MAX',
+                'dynamic_params': {'exercise_id': 1},
+            }
+        )
+
+        self.assertEqual(first.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(
+            first.data['dynamic_params'],
+            {'exercise_id': 1, 'max_reps': 5},
+        )
+
+        second = self.create(
+            {
+                'unit': 'kg',
+                'dynamic_type': 'ONE_REP_MAX',
+                'dynamic_params': {'exercise_id': 1, 'max_reps': 5},
+            }
+        )
+
+        self.assertEqual(second.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('dynamic_type', second.data)
+
+    def test_omitted_total_defaults_are_the_same_configuration(self):
+        """
+        Both defaults of the total take part in the comparison
+        """
+        first = self.create(
+            {
+                'unit': 'kg',
+                'dynamic_type': 'ONE_RM_TOTAL',
+                'dynamic_params': {'exercise_ids': [1, 2]},
+            }
+        )
+
+        self.assertEqual(first.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(
+            first.data['dynamic_params'],
+            {'exercise_ids': [1, 2], 'max_reps': 5, 'window_days': 30},
+        )
+
+        second = self.create(
+            {
+                'unit': 'kg',
+                'dynamic_type': 'ONE_RM_TOTAL',
+                'dynamic_params': {
+                    'exercise_ids': [1, 2],
+                    'max_reps': 5,
+                    'window_days': 30,
+                },
+            }
+        )
+
+        self.assertEqual(second.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_concurrent_duplicate_returns_the_winning_category(self):
+        """
+        When both writes pass the duplicate check, the business key picks one
+        """
+        with patch(
+            'wger.measurements.dynamic.validation._is_duplicate',
+            return_value=False,
+        ):
+            first = self.create(
+                {
+                    'unit': 'kg',
+                    'dynamic_type': 'ONE_REP_MAX',
+                    'dynamic_params': {'exercise_id': 1},
+                }
+            )
+            second = self.create(
+                {
+                    'unit': 'kg',
+                    'dynamic_type': 'ONE_REP_MAX',
+                    'dynamic_params': {'exercise_id': 1, 'max_reps': 5},
+                }
+            )
+
+        self.assertEqual(first.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(second.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(first.data['id'], second.data['id'])
+        self.assertEqual(
+            Category.objects.filter(
+                user=self.user,
+                dynamic_type=Category.DynamicType.ONE_REP_MAX,
+            ).count(),
+            1,
+        )
+
 
 class ExistingEntriesTestCase(DynamicMeasurementTestCase):
     """
@@ -571,7 +666,7 @@ class ReconcileFailureTestCase(DynamicMeasurementTestCase):
         """
         first = self.enable_bmi()
         second = Category.objects.create(
-            user=self.user,
+            user=User.objects.get(username='admin'),
             name='Second',
             unit='',
             dynamic_type=Category.DynamicType.BMI,
@@ -599,6 +694,36 @@ class ReconcileFailureTestCase(DynamicMeasurementTestCase):
         self.assertEqual(seen, order)
         self.assertEqual(len(logs.output), 1)
         self.assertIn(str(order[0]), logs.output[0])
+
+    def test_a_failed_reconcile_leaves_no_partial_rows(self):
+        """
+        A computation that raises after one write rolls the whole series back
+        """
+        self.create_weight('72.90', days_ago=5)
+        self.create_weight('81.00')
+        category = self.enable_bmi()
+        self.calculated_rows(category).delete()
+
+        real = Measurement.objects.get_or_create
+        calls = 0
+
+        def flaky(*args, **kwargs):
+            nonlocal calls
+            calls += 1
+            if calls == 2:
+                raise RuntimeError('boom')
+            return real(*args, **kwargs)
+
+        with (
+            patch(
+                'wger.measurements.dynamic.engine.Measurement.objects.get_or_create',
+                side_effect=flaky,
+            ),
+            self.assertRaises(RuntimeError),
+        ):
+            reconcile(category)
+
+        self.assertEqual(self.calculated_rows(category).count(), 0)
 
     def test_scheduled_reconcile_does_not_reach_the_request(self):
         """
@@ -956,20 +1081,20 @@ class WhtrTestCase(DynamicMeasurementTestCase):
         abbreviation or a spelled-out length counts as the same one
         """
         self.create_waist('34.00')
+        with self.captureOnCommitCallbacks(execute=True):
+            category = Category.objects.create(
+                user=self.user,
+                name='WHtR',
+                unit='',
+                dynamic_type=Category.DynamicType.WHTR,
+                dynamic_params={'category_id': str(self.waist.pk)},
+            )
 
         for unit in ('CM', ' cm.', 'centimeters', 'in', 'Inches', '"', 'mm', 'm'):
             with self.subTest(unit=unit):
-                self.waist.unit = unit
-                self.waist.save()
-
                 with self.captureOnCommitCallbacks(execute=True):
-                    category = Category.objects.create(
-                        user=self.user,
-                        name=f'WHtR {unit}',
-                        unit='',
-                        dynamic_type=Category.DynamicType.WHTR,
-                        dynamic_params={'category_id': str(self.waist.pk)},
-                    )
+                    self.waist.unit = unit
+                    self.waist.save()
 
                 self.assertEqual(self.calculated_rows(category).count(), 1)
 
@@ -977,21 +1102,22 @@ class WhtrTestCase(DynamicMeasurementTestCase):
         """
         Whatever length the source is measured in, the ratio is the same
         """
+        with self.captureOnCommitCallbacks(execute=True):
+            category = Category.objects.create(
+                user=self.user,
+                name='WHtR',
+                unit='',
+                dynamic_type=Category.DynamicType.WHTR,
+                dynamic_params={'category_id': str(self.waist.pk)},
+            )
+
         for unit, value in (('cm', '90.00'), ('mm', '900.00'), ('m', '0.90')):
             with self.subTest(unit=unit):
-                self.waist.unit = unit
-                self.waist.save()
-                Measurement.objects.filter(category=self.waist).delete()
-                self.create_waist(value)
-
                 with self.captureOnCommitCallbacks(execute=True):
-                    category = Category.objects.create(
-                        user=self.user,
-                        name=f'WHtR {unit}',
-                        unit='',
-                        dynamic_type=Category.DynamicType.WHTR,
-                        dynamic_params={'category_id': str(self.waist.pk)},
-                    )
+                    self.waist.unit = unit
+                    self.waist.save()
+                    Measurement.objects.filter(category=self.waist).delete()
+                self.create_waist(value)
 
                 # 90 cm at a height of 180 cm
                 self.assertEqual(self.calculated_rows(category)[0].value, Decimal('0.50'))

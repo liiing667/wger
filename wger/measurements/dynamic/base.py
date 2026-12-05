@@ -14,6 +14,7 @@
 # along with Workout Manager.  If not, see <http://www.gnu.org/licenses/>.
 
 # Standard Library
+import copy
 import datetime
 import uuid
 from collections.abc import Callable
@@ -87,6 +88,49 @@ class DynamicMeasurementType:
 
 
 _registry: dict[str, DynamicMeasurementType] = {}
+
+_MISSING = object()
+
+
+def _canonical_value(value, schema: dict):
+    """Fills schema defaults into a value and orders object keys."""
+    if not isinstance(schema, dict):
+        return value
+
+    if value is _MISSING:
+        if 'default' not in schema:
+            return _MISSING
+        value = copy.deepcopy(schema['default'])
+
+    if isinstance(value, dict):
+        properties = schema.get('properties', {})
+        out = {}
+        for key, entry in value.items():
+            sub_schema = properties.get(key, {})
+            canonical = _canonical_value(entry, sub_schema)
+            if canonical is not _MISSING:
+                out[key] = canonical
+        for key, sub_schema in properties.items():
+            if key not in out and 'default' in sub_schema:
+                out[key] = copy.deepcopy(sub_schema['default'])
+        return {key: out[key] for key in sorted(out)}
+
+    if isinstance(value, list):
+        items = schema.get('items', {})
+        return [_canonical_value(entry, items) for entry in value]
+
+    return copy.deepcopy(value)
+
+
+def canonical_params(params: dict, schema: dict) -> dict:
+    """
+    Returns the parameters in the form the server stores and compares.
+
+    Schema defaults are filled in and object keys are ordered, so a value the
+    user left out and the same value typed out are one configuration.
+    """
+    canonical = _canonical_value(params, schema)
+    return canonical if isinstance(canonical, dict) else {}
 
 
 def register(cls: type[DynamicMeasurementType]) -> type[DynamicMeasurementType]:

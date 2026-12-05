@@ -53,8 +53,15 @@ def reconcile(category: Category) -> None:
 
     Backfill, live updates and repair are all this one operation. For a
     category that is not (or no longer) dynamic it degrades to deleting
-    whatever calculated rows are left.
+    whatever calculated rows are left. The writes share one transaction, so a
+    failed or cancelled run leaves the previous complete series in place.
     """
+    with transaction.atomic():
+        _reconcile(category)
+
+
+def _reconcile(category: Category) -> None:
+    """The computation behind ``reconcile``, run in its transaction."""
     calc = get_type(category.dynamic_type)
     existing = Measurement.objects.filter(
         category=category,

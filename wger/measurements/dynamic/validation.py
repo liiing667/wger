@@ -20,7 +20,10 @@ from typing import Optional
 import jsonschema
 
 # wger
-from wger.measurements.dynamic.base import get_type
+from wger.measurements.dynamic.base import (
+    canonical_params,
+    get_type,
+)
 from wger.measurements.models import Category
 from wger.measurements.models.category import MetricType
 from wger.measurements.models.measurement import MeasurementSource
@@ -45,10 +48,11 @@ def validate_calculation(
     metric_type: str,
     user_id: Optional[int],
     instance=None,
-):
+) -> dict:
     """
     Whether a category may be calculated this way, and whether the parameters
-    fit the type it selects.
+    fit the type it selects. Returns the parameters in their canonical stored
+    form, with schema defaults filled in.
 
     ``instance`` is the stored category on an update, None when one is being
     created. Raises [CalculationConfigError]; the caller decides when a stored
@@ -71,7 +75,14 @@ def validate_calculation(
 
     calc = get_type(dynamic_type)
     if calc is None:
-        return
+        return dynamic_params
+
+    try:
+        jsonschema.validate(instance=dynamic_params, schema=calc.params_schema)
+    except jsonschema.exceptions.ValidationError as e:
+        raise CalculationConfigError('dynamic_params', e.message)
+
+    dynamic_params = canonical_params(dynamic_params, calc.params_schema)
 
     # The same calculation with the same settings yields the same series, so a
     # second category of it would only compute and sync the same values twice
@@ -82,14 +93,11 @@ def validate_calculation(
         )
 
     try:
-        jsonschema.validate(instance=dynamic_params, schema=calc.params_schema)
-    except jsonschema.exceptions.ValidationError as e:
-        raise CalculationConfigError('dynamic_params', e.message)
-
-    try:
         calc.validate_params(user_id, dynamic_params)
     except ValueError as e:
         raise CalculationConfigError('dynamic_params', str(e))
+
+    return dynamic_params
 
 
 def _has_own_entries(instance) -> bool:
@@ -105,10 +113,9 @@ def _is_duplicate(dynamic_type, dynamic_params, user_id, instance) -> bool:
     """
     Whether the user already has this calculation, configured the same way.
 
-    The parameters are compared as they are stored. A value the user left out
-    and one they typed that happens to be the server's default read as two
-    configurations here, which lets a duplicate through rather than refusing
-    two categories that differ.
+    The parameters are compared in their canonical stored form, so a value the
+    user left out and one they typed that happens to be the server's default
+    are one configuration.
     """
     if user_id is None:
         return False

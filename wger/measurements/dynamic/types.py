@@ -195,7 +195,12 @@ class WaistToHeightRatio(DynamicMeasurementType):
 DEFAULT_MAX_REPS = 5
 DEFAULT_WINDOW_DAYS = 30
 
-MAX_REPS_SCHEMA = {'type': 'integer', 'minimum': 1, 'maximum': 10}
+MAX_REPS_SCHEMA = {
+    'type': 'integer',
+    'minimum': 1,
+    'maximum': 10,
+    'default': DEFAULT_MAX_REPS,
+}
 
 
 def daily_best_estimates(user_id: int, exercise_id, max_reps, tz: datetime.tzinfo) -> dict:
@@ -302,7 +307,12 @@ class OneRmTotal(DynamicMeasurementType):
                 'uniqueItems': True,
             },
             'max_reps': MAX_REPS_SCHEMA,
-            'window_days': {'type': 'integer', 'minimum': 7, 'maximum': 120},
+            'window_days': {
+                'type': 'integer',
+                'minimum': 7,
+                'maximum': 120,
+                'default': DEFAULT_WINDOW_DAYS,
+            },
         },
         'required': ['exercise_ids'],
         'additionalProperties': False,

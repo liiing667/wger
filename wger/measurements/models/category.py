@@ -21,6 +21,10 @@ from django.contrib.auth.models import User
 from django.db import models
 
 # wger
+from wger.measurements.dynamic.base import (
+    canonical_params,
+    get_type,
+)
 from wger.utils.uuid import uuid7
 
 
@@ -168,6 +172,14 @@ class Category(models.Model):
                 condition=~models.Q(metric_type=MetricType.CUSTOM),
                 name='unique_typed_category_per_user',
             ),
+            # A calculation is identified by its type and canonical settings.
+            # Without this, two devices creating the same series concurrently
+            # would both win and compute the same rows twice.
+            models.UniqueConstraint(
+                fields=['user', 'dynamic_type', 'dynamic_params'],
+                condition=~models.Q(dynamic_type='NONE'),
+                name='unique_dynamic_category_per_user',
+            ),
         ]
 
     id = models.UUIDField(
@@ -267,6 +279,15 @@ class Category(models.Model):
         Returns the object that has owner information
         """
         return self
+
+    def save(self, *args, **kwargs):
+        """
+        Stores dynamic params in the canonical form duplicate detection uses.
+        """
+        calc = get_type(self.dynamic_type) if self.dynamic_type != self.DynamicType.NONE else None
+        if calc is not None:
+            self.dynamic_params = canonical_params(self.dynamic_params or {}, calc.params_schema)
+        super().save(*args, **kwargs)
 
     @staticmethod
     def has_deterministic_id(metric_type: str) -> bool:
