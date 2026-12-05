@@ -64,6 +64,9 @@ Progression requirements can now reference the top of the prescribed range via t
   trophies that are not repeatable as unearned.
 * Creating guest accounts with demo entries is now limited to 10 per IP address
   and day. Above that, visitors get an empty guest account.
+* The weight CSV import no longer drops rows beyond the 1000-row limit silently.
+  Rows over the limit are listed with the errors, so the preview does not report
+  a fully successful import when entries were truncated.
 
 ## New settings
 *(for self-hoster)*

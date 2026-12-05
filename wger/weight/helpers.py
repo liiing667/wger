@@ -61,6 +61,13 @@ def parse_weight_csv(request, cleaned_data):
         if not row:
             continue
 
+        # Rows beyond the limit are not imported. Keep reading them so the
+        # preview can report them instead of silently dropping them.
+        if row_count >= MAX_ROW_COUNT:
+            error_list.append(row)
+            continue
+
+        row_count += 1
         try:
             parsed_date = make_aware(
                 datetime.datetime.strptime(row[0], cleaned_data['date_format'])
@@ -85,9 +92,6 @@ def parse_weight_csv(request, cleaned_data):
 
         except (ValueError, IndexError, decimal.InvalidOperation):
             error_list.append(row)
-        row_count += 1
-        if row_count > MAX_ROW_COUNT:
-            break
 
     # Create the valid weight entries
     if distinct_weight_entries:

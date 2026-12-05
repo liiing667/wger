@@ -13,10 +13,13 @@
 # You should have received a copy of the GNU Affero General Public License
 
 # Standard Library
+import datetime
 import logging
 
 # Django
+from django.contrib.auth.models import User
 from django.urls import reverse
+from django.utils import timezone
 
 # wger
 from wger.core.tests.base_testcase import WgerTestCase
@@ -86,3 +89,59 @@ class WeightCsvImportTestCase(WgerTestCase):
 
         self.user_login('test')
         self.import_csv()
+
+
+class WeightCsvImportRowLimitTestCase(WgerTestCase):
+    """
+    Test that the CSV import reports rows beyond the row limit
+    """
+
+    def test_rows_beyond_the_limit_are_reported(self):
+        """
+        The first rows are imported, the rows over the limit end up as errors
+        """
+
+        self.user_login('test')
+        start = datetime.date(2030, 1, 1)
+        rows = [
+            f'{(start + datetime.timedelta(days=offset)).isoformat()},80.0'
+            for offset in range(1003)
+        ]
+        csv_input = '\n'.join(rows)
+
+        response = self.client.post(
+            reverse('weight:import-csv'),
+            {'stage': 1, 'csv_input': csv_input, 'date_format': '%Y-%m-%d'},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(response.context['weight_list']), 1000)
+        self.assertEqual(len(response.context['error_list']), 3)
+        self.assertEqual(
+            len(response.context['weight_list']) + len(response.context['error_list']),
+            len(rows),
+        )
+        self.assertEqual(
+            [row[0] for row in response.context['error_list']],
+            [row.split(',')[0] for row in rows[1000:]],
+        )
+
+        response = self.client.post(
+            reverse('weight:import-csv'),
+            {
+                'stage': 2,
+                'hash': response.context['hash_value'],
+                'csv_input': csv_input,
+                'date_format': '%Y-%m-%d',
+            },
+        )
+
+        self.assertEqual(response.status_code, 302)
+        user = User.objects.get(username='test')
+        imported = Measurement.body_weight_for(user).filter(date__date__gte=start)
+        self.assertEqual(imported.count(), 1000)
+        last = imported.order_by('date').last()
+        self.assertEqual(
+            timezone.localtime(last.date).date(),
+            start + datetime.timedelta(days=999),
+        )
