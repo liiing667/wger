@@ -12,10 +12,14 @@
 #
 # You should have received a copy of the GNU Affero General Public License
 
+# Standard Library
+from decimal import Decimal
+
 # Django
 from django.test import SimpleTestCase
 
 # wger
+from wger.nutrition.api.serializers import NutritionalValuesSerializer
 from wger.nutrition.helpers import NutritionalValues
 
 
@@ -30,6 +34,17 @@ class NutritionalValuesTestCase(SimpleTestCase):
         """
         values = NutritionalValues(energy=100)
         self.assertAlmostEqual(values.energy_kilojoule, 418.4, places=3)
+
+    def test_kj_property_accepts_decimal_energy(self):
+        """
+        Decimal energy uses the Decimal conversion path and serializes as a number.
+        """
+        values = NutritionalValues(energy=Decimal('100.25'))
+
+        self.assertEqual(values.energy_kilojoule, Decimal('419.446'))
+        serialized = NutritionalValuesSerializer(values).data
+        self.assertEqual(serialized['energy'], 100.25)
+        self.assertEqual(serialized['energy_kilojoule'], 419.446)
 
     def test_addition(self):
         """Test that the addition works correctly"""

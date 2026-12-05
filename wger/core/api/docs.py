@@ -118,6 +118,14 @@ API_TAGS = [
         ),
     },
     {
+        'name': 'meal-export-snapshot',
+        'description': (
+            'Versioned, retryable batch recalculation and export records for nutrition plans. '
+            'Each snapshot freezes the recipe version and reports successful items, failed '
+            'items and the totals calculated from successful items.'
+        ),
+    },
+    {
         'name': 'routine',
         'description': (
             'Workout routines. The nested day, slot and config structure is available in '

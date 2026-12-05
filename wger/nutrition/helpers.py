@@ -23,12 +23,63 @@ from dataclasses import (
 from decimal import Decimal
 
 # wger
-from wger.nutrition.consts import KJ_PER_KCAL
+from wger.nutrition.consts import KJ_PER_KCAL_DECIMAL
 from wger.utils.constants import (
     CHARACTERS_TO_REMOVE_FROM_INGREDIENT_NAME,
     HTML_ENTITY_PATTERN,
     HTML_ENTITY_TO_HUMAN_READABLE_MAP,
 )
+
+
+def as_decimal(value: Decimal | int | float | str | None) -> Decimal | None:
+    """
+    Convert a numeric value to Decimal without going through binary float arithmetic.
+    """
+    if value is None:
+        return None
+    if isinstance(value, Decimal):
+        return value
+    return Decimal(str(value))
+
+
+def calculate_nutritional_values(
+    *,
+    item_weight: Decimal,
+    energy: Decimal | int | float | str,
+    protein: Decimal | int | float | str,
+    carbohydrates: Decimal | int | float | str,
+    fat: Decimal | int | float | str,
+    carbohydrates_sugar: Decimal | int | float | str | None = None,
+    fat_saturated: Decimal | int | float | str | None = None,
+    fiber: Decimal | int | float | str | None = None,
+    sodium: Decimal | int | float | str | None = None,
+) -> 'NutritionalValues':
+    """
+    Scale per-100g recipe nutrients to the supplied item weight in grams.
+    """
+    values = NutritionalValues()
+    values.energy = as_decimal(energy) * item_weight / Decimal(100)
+    values.protein = as_decimal(protein) * item_weight / Decimal(100)
+    values.carbohydrates = as_decimal(carbohydrates) * item_weight / Decimal(100)
+    values.fat = as_decimal(fat) * item_weight / Decimal(100)
+
+    sugar = as_decimal(carbohydrates_sugar)
+    if sugar:
+        values.carbohydrates_sugar = sugar * item_weight / Decimal(100)
+
+    saturated_fat = as_decimal(fat_saturated)
+    if saturated_fat:
+        values.fat_saturated = saturated_fat * item_weight / Decimal(100)
+
+    fiber_value = as_decimal(fiber)
+    if fiber_value:
+        values.fiber = fiber_value * item_weight / Decimal(100)
+
+    sodium_value = as_decimal(sodium)
+    if sodium_value:
+        values.sodium = sodium_value * item_weight / Decimal(100)
+
+    return values
 
 
 class BaseMealItem:
@@ -44,32 +95,23 @@ class BaseMealItem:
 
         All values are in grams
         """
-        values = NutritionalValues()
-
         # Calculate the base weight of the item
         if self.weight_unit:
             item_weight = self.amount * Decimal(self.weight_unit.gram)
         else:
             item_weight = self.amount
 
-        values.energy = self.ingredient.energy * item_weight / 100
-        values.protein = self.ingredient.protein * item_weight / 100
-        values.carbohydrates = self.ingredient.carbohydrates * item_weight / 100
-        values.fat = self.ingredient.fat * item_weight / 100
-
-        if self.ingredient.carbohydrates_sugar:
-            values.carbohydrates_sugar = self.ingredient.carbohydrates_sugar * item_weight / 100
-
-        if self.ingredient.fat_saturated:
-            values.fat_saturated = self.ingredient.fat_saturated * item_weight / 100
-
-        if self.ingredient.fiber:
-            values.fiber = self.ingredient.fiber * item_weight / 100
-
-        if self.ingredient.sodium:
-            values.sodium = self.ingredient.sodium * item_weight / 100
-
-        return values
+        return calculate_nutritional_values(
+            item_weight=item_weight,
+            energy=self.ingredient.energy,
+            protein=self.ingredient.protein,
+            carbohydrates=self.ingredient.carbohydrates,
+            fat=self.ingredient.fat,
+            carbohydrates_sugar=self.ingredient.carbohydrates_sugar,
+            fat_saturated=self.ingredient.fat_saturated,
+            fiber=self.ingredient.fiber,
+            sodium=self.ingredient.sodium,
+        )
 
 
 @dataclass
@@ -85,7 +127,7 @@ class NutritionalValues:
 
     @property
     def energy_kilojoule(self):
-        return self.energy * KJ_PER_KCAL
+        return as_decimal(self.energy) * KJ_PER_KCAL_DECIMAL
 
     def __add__(self, other: 'NutritionalValues'):
         """
@@ -112,7 +154,9 @@ class NutritionalValues:
 
     @property
     def to_dict(self):
-        return asdict(self)
+        data = asdict(self)
+        data['energy_kilojoule'] = self.energy_kilojoule
+        return data
 
 
 def remove_problematic_characters(

@@ -16,6 +16,7 @@
 
 # Standard Library
 import enum
+from decimal import Decimal
 
 
 class SyncMode(enum.Enum):
@@ -56,5 +57,6 @@ the declared energy.
 """
 
 KJ_PER_KCAL = 4.184
+KJ_PER_KCAL_DECIMAL = Decimal('4.184')
 
 OFF_FULL_DUMP_URL = 'https://static.openfoodfacts.org/data/openfoodfacts-products.jsonl.gz'

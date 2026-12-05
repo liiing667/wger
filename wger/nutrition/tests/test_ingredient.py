@@ -359,13 +359,13 @@ class IngredientValuesTestCase(WgerTestCase):
 
         self.assertEqual(response.status_code, 200)
         result = json.loads(response.content.decode('utf8'))
-        self.assertEqual(len(result), 8)
+        self.assertEqual(len(result), 9)
         self.assertEqual(
             result,
             {
                 'sodium': 0.00549,
                 'energy': 1.76,
-                # 'energy_kilojoule': '7.36',
+                'energy_kilojoule': 7.36384,
                 'fat': 0.0819,
                 'carbohydrates_sugar': None,
                 'fat_saturated': 0.03244,
@@ -383,13 +383,13 @@ class IngredientValuesTestCase(WgerTestCase):
 
         self.assertEqual(response.status_code, 200)
         result = json.loads(response.content.decode('utf8'))
-        self.assertEqual(len(result), 8)
+        self.assertEqual(len(result), 9)
         self.assertEqual(
             result,
             {
                 'sodium': 1.22427,
                 'energy': 392.48,
-                # 'energy_kilojoule': '1642.14',
+                'energy_kilojoule': 1642.13632,
                 'fat': 18.2637,
                 'carbohydrates_sugar': None,
                 'fat_saturated': 7.23412,

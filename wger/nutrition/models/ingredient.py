@@ -45,7 +45,7 @@ from requests import (
 
 # wger
 from wger.core.models import Language
-from wger.nutrition.consts import KJ_PER_KCAL
+from wger.nutrition.consts import KJ_PER_KCAL_DECIMAL
 from wger.nutrition.dataclasses import IngredientData
 from wger.nutrition.managers import ApproximateCountManager
 from wger.nutrition.models.ingredient_category import IngredientCategory
@@ -405,7 +405,7 @@ class Ingredient(AbstractLicenseModel, models.Model):
         returns kilojoules for current ingredient, 0 if energy is uninitialized
         """
         if self.energy:
-            return Decimal(self.energy * KJ_PER_KCAL).quantize(TWOPLACES)
+            return (Decimal(self.energy) * KJ_PER_KCAL_DECIMAL).quantize(TWOPLACES)
         else:
             return 0
 

@@ -25,6 +25,7 @@ from easy_thumbnails.files import get_thumbnailer
 # wger
 from wger.nutrition.models import (
     Image,
+    Ingredient,
     LogItem,
     Meal,
     MealItem,
@@ -46,6 +47,26 @@ post_save.connect(reset_nutritional_values_canonical_form, sender=Meal)
 post_delete.connect(reset_nutritional_values_canonical_form, sender=Meal)
 post_save.connect(reset_nutritional_values_canonical_form, sender=MealItem)
 post_delete.connect(reset_nutritional_values_canonical_form, sender=MealItem)
+
+
+def reset_ingredient_plan_cache(sender, instance: Ingredient, **kwargs):
+    """
+    Reset cached plan totals when a shared ingredient recipe changes.
+    """
+    plan_ids = MealItem.objects.filter(ingredient=instance).values_list(
+        'meal__plan_id',
+        flat=True,
+    ).distinct()
+    cache.delete_many(
+        [cache_mapper.get_nutrition_cache_by_key(plan_id) for plan_id in plan_ids],
+    )
+
+
+post_save.connect(
+    reset_ingredient_plan_cache,
+    sender=Ingredient,
+    dispatch_uid='nutrition.reset_ingredient_plan_cache',
+)
 
 
 def fetch_ingredient_image(sender, instance: MealItem | LogItem, raw: bool = False, **kwargs):

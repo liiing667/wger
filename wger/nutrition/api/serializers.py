@@ -36,6 +36,8 @@ from wger.nutrition.models import (
     IngredientWeightUnit,
     LogItem,
     Meal,
+    MealExportSnapshot,
+    MealExportSnapshotItem,
     MealItem,
     NutritionPlan,
 )
@@ -300,6 +302,7 @@ class NutritionalValuesSerializer(serializers.Serializer):
     """
 
     energy = serializers.FloatField()
+    energy_kilojoule = serializers.FloatField(read_only=True)
     protein = serializers.FloatField()
     carbohydrates = serializers.FloatField()
     # These four default to None on NutritionalValues, so they go out as null
@@ -399,3 +402,86 @@ class NutritionPlanInfoSerializer(serializers.ModelSerializer):
             'goal_fiber',
             'meals',
         )
+
+
+class MealExportSnapshotItemSerializer(serializers.ModelSerializer):
+    """
+    One frozen item in a meal export snapshot.
+    """
+
+    values = NutritionalValuesSerializer(read_only=True)
+    recipe_data = serializers.JSONField(read_only=True)
+
+    class Meta:
+        model = MealExportSnapshotItem
+        fields = (
+            'id',
+            'order',
+            'meal',
+            'meal_item',
+            'ingredient',
+            'meal_name',
+            'ingredient_name',
+            'recipe_version',
+            'recipe_data',
+            'amount',
+            'weight_unit_name',
+            'weight_gram',
+            'item_weight',
+            'status',
+            'values',
+            'error_code',
+            'error_message',
+            'attempts',
+            'calculated_at',
+            'created',
+            'updated',
+        )
+        read_only_fields = fields
+
+
+class MealExportSnapshotSerializer(serializers.ModelSerializer):
+    """
+    Versioned meal export record with item results and the batch summary.
+    """
+
+    summary = NutritionalValuesSerializer(source='totals', read_only=True)
+    items = MealExportSnapshotItemSerializer(many=True, read_only=True)
+    failures = MealExportSnapshotItemSerializer(source='failed_items', many=True, read_only=True)
+    requested_by = serializers.PrimaryKeyRelatedField(read_only=True)
+
+    class Meta:
+        model = MealExportSnapshot
+        fields = (
+            'id',
+            'plan',
+            'version',
+            'status',
+            'trigger',
+            'requested_by',
+            'recipe_fingerprint',
+            'meal_count',
+            'item_count',
+            'success_count',
+            'failure_count',
+            'summary',
+            'items',
+            'failures',
+            'attempts',
+            'last_attempt_at',
+            'created',
+            'updated',
+        )
+        read_only_fields = fields
+
+
+class MealExportSnapshotCreateSerializer(serializers.Serializer):
+    """
+    Request to freeze and recalculate the current version of a nutrition plan.
+    """
+
+    plan = serializers.PrimaryKeyRelatedField(queryset=NutritionPlan.objects.all())
+    trigger = serializers.ChoiceField(
+        choices=MealExportSnapshot.Trigger.choices,
+        default=MealExportSnapshot.Trigger.MANUAL,
+    )

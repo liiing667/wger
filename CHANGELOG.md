@@ -9,6 +9,7 @@
 Progression requirements can now reference the top of the prescribed range via the new rules `max_repetitions` and `max_weight`, and the new `all_sets` flag requires every prescribed set to qualify. Together they enable classic double progression schemes ("work from 8 to 12 reps at a fixed weight, add weight only once all sets reach 12"), e.g. `{"rules": ["max_repetitions"], "all_sets": true}`.
 
 ### Others
+* Nutrition plans now have versioned, retryable meal export snapshots. A batch freezes the recipe values and amounts for every item at one plan version, records successful and failed items separately, and exposes the same summary, item results, failure list and JSON export through `/api/v2/meal-export-snapshot/`.
 * Ingredient searches can opt in to prioritizing ingredients previously logged
   by the authenticated user with `prioritize_history=true`. Default and anonymous
   searches retain their existing ordering.
@@ -64,6 +65,10 @@ Progression requirements can now reference the top of the prescribed range via t
   trophies that are not repeatable as unearned.
 * Creating guest accounts with demo entries is now limited to 10 per IP address
   and day. Above that, visitors get an empty guest account.
+* Kilojoule conversion for decimal meal totals now uses a Decimal conversion
+  factor instead of multiplying a `Decimal` by the float `4.184`, which raised
+  `TypeError` while kilocalorie values still serialized correctly. Nutritional
+  value API responses include `energy_kilojoule` as a JSON number.
 
 ## New settings
 *(for self-hoster)*

@@ -31,7 +31,10 @@ from drf_spectacular.utils import (
     OpenApiParameter,
     extend_schema,
 )
-from rest_framework import viewsets
+from rest_framework import (
+    status,
+    viewsets,
+)
 from rest_framework.decorators import action
 from rest_framework.response import Response
 
@@ -48,11 +51,17 @@ from wger.nutrition.api.serializers import (
     IngredientValuesSerializer,
     IngredientWeightUnitSerializer,
     LogItemSerializer,
+    MealExportSnapshotCreateSerializer,
+    MealExportSnapshotSerializer,
     MealItemSerializer,
     MealSerializer,
     NutritionalValuesSerializer,
     NutritionPlanInfoSerializer,
     NutritionPlanSerializer,
+)
+from wger.nutrition.export_snapshots import (
+    create_meal_export_snapshot,
+    retry_meal_export_snapshot,
 )
 from wger.nutrition.forms import UnitChooserForm
 from wger.nutrition.models import (
@@ -61,6 +70,7 @@ from wger.nutrition.models import (
     IngredientWeightUnit,
     LogItem,
     Meal,
+    MealExportSnapshot,
     MealItem,
     NutritionPlan,
 )
@@ -486,3 +496,102 @@ class LogItemViewSet(WgerOwnerObjectModelViewSet):
         """
         serializer = NutritionalValuesSerializer(self.get_object().get_nutritional_values())
         return Response(serializer.data)
+
+
+class MealExportSnapshotViewSet(WgerOwnerObjectModelViewSet):
+    """
+    Versioned meal plan recalculation snapshots and export records.
+    """
+
+    serializer_class = MealExportSnapshotSerializer
+    is_private = True
+    ordering_fields = ('version', 'created', 'updated', 'status')
+    filterset_fields = ('plan', 'status', 'version', 'trigger')
+    http_method_names = ['get', 'post', 'head', 'options']
+
+    def get_queryset(self):
+        """
+        Only return export records owned by the requesting user.
+        """
+        if getattr(self, 'swagger_fake_view', False):
+            return MealExportSnapshot.objects.none()
+
+        return MealExportSnapshot.objects.filter(plan__user=self.request.user).prefetch_related(
+            'items'
+        )
+
+    def get_serializer_class(self):
+        if self.action == 'create':
+            return MealExportSnapshotCreateSerializer
+        return MealExportSnapshotSerializer
+
+    @staticmethod
+    def get_owner_objects():
+        """
+        Check the plan reference in create payloads.
+        """
+        return [(NutritionPlan, 'plan')]
+
+    @extend_schema(
+        request=MealExportSnapshotCreateSerializer,
+        responses={201: MealExportSnapshotSerializer},
+        tags=['meal-export-snapshot'],
+    )
+    def create(self, request, *args, **kwargs):
+        """
+        Freeze the current recipe version and calculate the batch snapshot.
+        """
+        self._check_owner_permission(request)
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        snapshot = create_meal_export_snapshot(
+            serializer.validated_data['plan'],
+            requested_by=request.user,
+            trigger=serializer.validated_data.get(
+                'trigger',
+                MealExportSnapshot.Trigger.MANUAL,
+            ),
+        )
+        output = MealExportSnapshotSerializer(snapshot, context=self.get_serializer_context())
+        return Response(output.data, status=status.HTTP_201_CREATED)
+
+    @extend_schema(responses={200: MealExportSnapshotSerializer}, tags=['meal-export-snapshot'])
+    @action(detail=True, methods=['post'])
+    def retry(self, request, pk=None):
+        """
+        Retry failed and pending items in the same snapshot version.
+        """
+        snapshot = self.get_object()
+        retry_meal_export_snapshot(snapshot)
+        # Reload the prefetched items so the response reflects the retry results.
+        fresh_snapshot = self.get_queryset().get(pk=snapshot.pk)
+        return Response(self.get_serializer(fresh_snapshot).data)
+
+    @extend_schema(responses={201: MealExportSnapshotSerializer}, tags=['meal-export-snapshot'])
+    @action(detail=True, methods=['post'], url_path='recalculate')
+    def recalculate(self, request, pk=None):
+        """
+        Create a new snapshot from the current recipe version.
+        """
+        previous = self.get_object()
+        snapshot = create_meal_export_snapshot(
+            previous.plan,
+            requested_by=request.user,
+            trigger=MealExportSnapshot.Trigger.RECALCULATE,
+        )
+        output = MealExportSnapshotSerializer(snapshot, context=self.get_serializer_context())
+        return Response(output.data, status=status.HTTP_201_CREATED)
+
+    @extend_schema(responses={200: MealExportSnapshotSerializer}, tags=['meal-export-snapshot'])
+    @action(detail=True, methods=['get'], url_path='export')
+    def export(self, request, pk=None):
+        """
+        Download the immutable snapshot report as JSON.
+        """
+        snapshot = self.get_object()
+        response = Response(self.get_serializer(snapshot).data)
+        response['Content-Disposition'] = (
+            f'attachment; filename="meal-export-{snapshot.plan_id}-v{snapshot.version}.json"'
+        )
+        return response
