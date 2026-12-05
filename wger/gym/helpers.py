@@ -58,7 +58,17 @@ def get_user_last_activity(user):
     return max(dates) if dates else None
 
 
-_CSV_FORMULA_PREFIXES = ('=', '+', '-', '@', '\t', '\r')
+_CSV_FORMULA_OPERATORS = ('=', '+', '-', '@')
+_CSV_CONTROL_PREFIXES = ('\t', '\r')
+_CSV_FORMULA_PREFIXES = _CSV_FORMULA_OPERATORS + _CSV_CONTROL_PREFIXES
+
+
+def has_csv_formula_prefix(value: str) -> bool:
+    """Whether a spreadsheet can treat the cell as a formula."""
+    if value[:1] in _CSV_FORMULA_PREFIXES:
+        return True
+    effective_value = value.lstrip()
+    return effective_value[:1] in _CSV_FORMULA_OPERATORS
 
 
 def sanitize_csv_cell(value):
@@ -66,7 +76,7 @@ def sanitize_csv_cell(value):
     Neutralise spreadsheet formula triggers in a CSV/TSV cell.
     """
     s = '' if value is None else str(value)
-    if s and s[0] in _CSV_FORMULA_PREFIXES:
+    if s and has_csv_formula_prefix(s):
         return "'" + s
     return s
 

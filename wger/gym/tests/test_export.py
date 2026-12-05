@@ -16,6 +16,7 @@
 import csv
 import datetime
 import io
+import re
 
 # Django
 from django.contrib.auth.models import User
@@ -23,7 +24,50 @@ from django.urls import reverse
 
 # wger
 from wger.core.tests.base_testcase import WgerTestCase
+from wger.gym.helpers import sanitize_csv_cell
 from wger.gym.models import Gym
+
+
+class CsvSanitizeCellTestCase(WgerTestCase):
+    """
+    Tests for the CSV formula prefix detection
+    """
+
+    def test_formula_operators_after_leading_space_or_tab(self):
+        """Formula operators remain executable after ignored leading whitespace."""
+        payloads = [
+            '=1+1',
+            ' =1+1',
+            '  =HYPERLINK("http://example.invalid", "click")',
+            '\t=1+1',
+            ' \t=1+1',
+            ' +SUM(1+2)',
+            '\t-SUM(1+2)',
+            ' \t@EVIL',
+            '\r=1+1',
+        ]
+
+        for payload in payloads:
+            with self.subTest(payload=payload):
+                self.assertEqual(sanitize_csv_cell(payload), "'" + payload)
+
+    def test_plain_text_and_chinese_names_are_unchanged(self):
+        """Ordinary text and Chinese names are not modified."""
+        values = [
+            '',
+            '张伟',
+            '欧阳娜娜',
+            '张 伟',
+            ' 张伟',
+            '123',
+            123,
+            None,
+        ]
+
+        for value in values:
+            with self.subTest(value=value):
+                expected = '' if value is None else str(value)
+                self.assertEqual(sanitize_csv_cell(value), expected)
 
 
 class GymMembersCsvExportTestCase(WgerTestCase):
@@ -108,6 +152,46 @@ class GymMembersCsvExportTestCase(WgerTestCase):
                     ('=', '+', '-', '@'),
                     msg=f'unsanitised formula cell in export: {cell!r}',
                 )
+
+    def test_export_neutralises_whitespace_prefixed_names_and_keeps_chinese(self):
+        """
+        Whitespace-prefixed formulas are neutralised and Chinese names stay exact.
+        """
+        space_payload = '  =HYPERLINK("http://space.example.invalid", "space")'
+        tab_payload = '\t=HYPERLINK("http://tab.example.invalid", "tab")'
+
+        member = User.objects.get(username='member1')
+        member.first_name = space_payload
+        member.last_name = tab_payload
+        member.save()
+
+        chinese_member = User.objects.get(username='member2')
+        chinese_member.first_name = '张伟'
+        chinese_member.last_name = '明'
+        chinese_member.save()
+
+        self.user_login('manager1')
+        response = self.client.get(reverse('gym:export:users', kwargs={'gym_pk': 1}))
+        self.assertEqual(response.status_code, 200)
+
+        rows = list(csv.reader(io.StringIO(response.content.decode()), delimiter='\t'))
+        rows_by_username = {row[2]: row for row in rows if len(row) > 5}
+        member_row = rows_by_username['member1']
+        chinese_row = rows_by_username['member2']
+
+        self.assertEqual(member_row[4], "'" + space_payload)
+        self.assertEqual(member_row[5], "'" + tab_payload)
+        self.assertEqual(chinese_row[4], '张伟')
+        self.assertEqual(chinese_row[5], '明')
+
+        formula_prefix = re.compile(r'^[ \t]*[=+\-@]')
+        for row in rows[1:]:
+            for cell in row:
+                self.assertIsNone(
+                    formula_prefix.match(cell),
+                    msg=f'exported cell still has an executable formula prefix: {cell!r}',
+                )
+                self.assertEqual(sanitize_csv_cell(cell), cell)
 
 
 class GymMembersExportLinkTestCase(WgerTestCase):
