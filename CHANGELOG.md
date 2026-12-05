@@ -35,6 +35,10 @@ Progression requirements can now reference the top of the prescribed range via t
 
 ### Bug fixes
 
+* API key rotation now creates a candidate credential before it touches the
+  current one. A failed publish or activation leaves the old key active, retries
+  reuse the same candidate version, and the old key stays valid for read
+  requests during a short grace period.
 * All 1RM estimates (calculated "1RM" and "1RM total" measurements, personal
   record trophies, routine statistics) now share one calculation. The reps in
   reserve of a set now also raise the estimate of the calculated measurements,
@@ -68,6 +72,10 @@ Progression requirements can now reference the top of the prescribed range via t
 ## New settings
 *(for self-hoster)*
 
+* `CREDENTIAL_RELEASE_READ_ONLY_GRACE` (default `3600`): seconds a replaced API
+  key may still be used for read requests while clients pick up the new one.
+* `CREDENTIAL_RELEASE_PUBLISH_HOOK` (default empty): dotted path to a callable
+  that notifies a downstream sync service before a new credential is activated.
 * `CAPTCHA_PROVIDER` (`none`, `recaptcha` or `turnstile`) replaces `USE_RECAPTCHA`.
   `USE_RECAPTCHA=True` keeps working for now, but `manage.py check` warns about
   it. Turnstile needs `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY`.

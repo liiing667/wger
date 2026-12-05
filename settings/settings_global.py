@@ -327,6 +327,10 @@ HEADLESS_JWT_REFRESH_TOKEN_EXPIRES_IN = 120 * 24 * 3600
 #
 POWERSYNC_TOKEN_LIFETIME = 600
 
+# Rotated API keys stay valid for read requests for this many seconds
+CREDENTIAL_RELEASE_READ_ONLY_GRACE = 3600
+CREDENTIAL_RELEASE_PUBLISH_HOOK = ''
+
 #
 # allauth.idp.oidc — OAuth2/OIDC provider
 #

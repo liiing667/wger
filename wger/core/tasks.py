@@ -30,6 +30,7 @@ from celery.schedules import crontab
 
 # wger
 from wger.celery_configuration import app
+from wger.core.credential_release import retire_expired_api_tokens
 from wger.core.models import LongLivedSession
 from wger.utils.mail import (
     get_delivery_connection,
@@ -93,6 +94,14 @@ def flush_expired_oidc_tokens_task():
     call_command('oidc_cleartokens')
 
 
+@app.task
+def flush_expired_retired_api_tokens_task():
+    """
+    Remove rotated API keys once their read-only grace period has ended
+    """
+    retire_expired_api_tokens()
+
+
 @app.on_after_finalize.connect
 def setup_periodic_tasks(sender, **kwargs):
     sender.add_periodic_task(
@@ -118,4 +127,12 @@ def setup_periodic_tasks(sender, **kwargs):
         ),
         flush_expired_oidc_tokens_task.s(),
         name='Flush expired OIDC tokens',
+    )
+    sender.add_periodic_task(
+        crontab(
+            hour=str(random.randint(0, 23)),
+            minute=str(random.randint(0, 59)),
+        ),
+        flush_expired_retired_api_tokens_task.s(),
+        name='Flush retired API tokens',
     )

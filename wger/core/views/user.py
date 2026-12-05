@@ -80,6 +80,12 @@ from crispy_forms.layout import (
 from rest_framework.authtoken.models import Token
 
 # wger
+from wger.core.credential_release import (
+    CredentialReleaseError,
+    latest_credential_release,
+    open_credential_release,
+    retry_credential_release,
+)
 from wger.core.forms import (
     PasswordConfirmationForm,
     UsernameConfirmationForm,
@@ -503,9 +509,42 @@ def api_key(request):
         token = None
 
     if request.method == 'POST' and request.POST.get('new_key'):
-        token = create_token(request.user, request.POST.get('new_key'))
+        try:
+            token = create_token(request.user, request.POST.get('new_key'))
+        except CredentialReleaseError as error:
+            messages.error(
+                request,
+                _(
+                    'The new API key could not be published. The current key stays '
+                    'active, retry the rotation to resume the same candidate. ({error})'
+                ).format(error=error),
+            )
 
         # Redirect so a refresh doesn't try to rotate again
+        return HttpResponseRedirect(reverse('core:user:api-key'))
+
+    if request.method == 'POST' and request.POST.get('retry_key_rotation'):
+        release = open_credential_release(request.user)
+        if release is None:
+            messages.info(request, _('There is no pending API key rotation'))
+        else:
+            try:
+                retry_credential_release(release)
+            except CredentialReleaseError as error:
+                messages.error(
+                    request,
+                    _(
+                        'The API key rotation is still failing, the current key stays '
+                        'active. ({error})'
+                    ).format(error=error),
+                )
+            else:
+                messages.success(
+                    request,
+                    _('API key rotation completed for version {version}').format(
+                        version=release.candidate_version
+                    ),
+                )
         return HttpResponseRedirect(reverse('core:user:api-key'))
 
     if request.method == 'POST' and request.POST.get('delete_key'):
@@ -548,6 +587,11 @@ def api_key(request):
     context['new_refresh_token'] = request.session.pop(_NEW_REFRESH_TOKEN_SESSION_KEY, None)
     context['long_lived_sessions'] = list_long_lived_sessions(request.user)
     context['refresh_token_lifetime_days'] = settings.HEADLESS_JWT_REFRESH_TOKEN_EXPIRES_IN // 86400
+    context['credential_release'] = latest_credential_release(request.user)
+    context['credential_release_pending'] = open_credential_release(request.user)
+    context['credential_release_tasks'] = (
+        [] if context['credential_release'] is None else context['credential_release'].tasks.all()
+    )
 
     return render(request, 'user/api_key.html', context)
 

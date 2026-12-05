@@ -34,21 +34,19 @@ def create_token(user, force_new=False):
     Creates a new token for a user or returns the existing one.
 
     :param user: User object
-    :param force_new: forces creating a new token
+    :param force_new: rotate the token through a recoverable candidate release
     """
-    token = False
+    token = Token.objects.filter(user=user).first()
+    if token is not None and not force_new:
+        return token
+    if token is None and not force_new:
+        return Token.objects.create(user=user)
 
-    try:
-        token = Token.objects.get(user=user)
-    except Token.DoesNotExist:
-        force_new = True
+    # Imported lazily: the release module uses the token model and the version
+    # helper, and this helper is imported by views during app startup.
+    from wger.core.credential_release import rotate_credential
 
-    if force_new:
-        if token:
-            token.delete()
-        token = Token.objects.create(user=user)
-
-    return token
+    return rotate_credential(user)
 
 
 def _active_jwt_refresh_tokens(user):

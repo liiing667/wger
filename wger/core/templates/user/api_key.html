@@ -200,6 +200,70 @@ curl -X GET https://wger.de/api/v2/routine/ \
      -H 'Authorization: Token {% if token %}{{ token.key }}{% else %}1234567890abcde...{% endif %}'
 </pre>
 
+    {% if credential_release %}
+        <h4 class="mt-4">{% translate "Sync credential release" %}</h4>
+
+        <div class="card mb-4">
+            <div class="card-body">
+                <p>
+                    <strong>{% translate "Candidate version:" %}</strong>
+                    {{ credential_release.candidate_version }}
+                </p>
+                <p>
+                    <strong>{% translate "Service:" %}</strong>
+                    {{ credential_release.service }}
+                </p>
+                <p class="mb-2">
+                    <strong>{% translate "Status:" %}</strong>
+                    {{ credential_release.get_state_display }}
+                </p>
+                {% if credential_release.active_version %}
+                    <p class="mb-2">
+                        <strong>{% translate "Active version:" %}</strong>
+                        {{ credential_release.active_version }}
+                    </p>
+                {% endif %}
+                {% if credential_release.error %}
+                    <p class="text-danger">{{ credential_release.error }}</p>
+                {% endif %}
+                {% if credential_release_pending %}
+                    <button
+                        type="button"
+                        class="btn btn-sm btn-outline-primary"
+                        hx-post="{% url 'core:user:api-key' %}"
+                        hx-vals='{"retry_key_rotation": "true"}'
+                        hx-headers='{"X-CSRFToken": "{{ csrf_token }}"}'
+                        hx-target="body"
+                        hx-push-url="true"
+                    >
+                        {% translate "Retry the same candidate" %}
+                    </button>
+                {% endif %}
+            </div>
+        </div>
+
+        <table class="table table-sm">
+            <thead>
+                <tr>
+                    <th>{% translate "Step" %}</th>
+                    <th>{% translate "Status" %}</th>
+                    <th>{% translate "Message" %}</th>
+                    <th>{% translate "When" %}</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for task in credential_release_tasks %}
+                    <tr>
+                        <td>{{ task.step }}</td>
+                        <td>{{ task.get_status_display }}</td>
+                        <td>{{ task.message }}</td>
+                        <td>{{ task.finished|date:"Y-m-d H:i:s" }}</td>
+                    </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    {% endif %}
+
 {% endblock %}
 
 

@@ -19,6 +19,11 @@ from django.utils import timezone
 # Third Party
 from drf_spectacular.contrib.rest_framework_simplejwt import SimpleJWTScheme
 from rest_framework.authentication import TokenAuthentication
+from rest_framework.exceptions import (
+    AuthenticationFailed,
+    PermissionDenied,
+)
+from rest_framework.permissions import SAFE_METHODS
 from rest_framework_simplejwt.authentication import JWTAuthentication
 
 
@@ -50,7 +55,42 @@ class TimezoneActivationMixin:
 
 
 class TimezoneTokenAuthentication(TimezoneActivationMixin, TokenAuthentication):
-    pass
+    """
+    Token authentication that also accepts a rotated key during its read-only grace period
+    """
+
+    def authenticate(self, request):
+        self._request = request
+        return super().authenticate(request)
+
+    def authenticate_credentials(self, key):
+        try:
+            return super().authenticate_credentials(key)
+        except AuthenticationFailed:
+            # Imported lazily: the model module imports settings and other apps,
+            # and this authentication class is loaded very early.
+            from wger.core.models import RetiredApiToken
+
+            retired = (
+                RetiredApiToken.objects.select_related('user')
+                .filter(
+                    key=key,
+                    read_only_until__gt=timezone.now(),
+                )
+                .first()
+            )
+            if retired is None or not retired.user.is_active:
+                raise
+
+            # Clients may keep reading with the old credential while the
+            # downstream service and the client finish the release.
+            request = getattr(self, '_request', None)
+            if request is None or request.method not in SAFE_METHODS:
+                raise PermissionDenied(
+                    'This API key was rotated and is read-only during its grace period'
+                )
+
+            return retired.user, retired
 
 
 class TimezoneJWTAuthentication(TimezoneActivationMixin, JWTAuthentication):

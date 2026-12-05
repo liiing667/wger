@@ -16,6 +16,11 @@
 
 # Local
 from .cache import UserCache
+from .credential_release import (
+    CredentialRelease,
+    CredentialReleaseTask,
+    RetiredApiToken,
+)
 from .language import Language
 from .license import License
 from .long_lived_session import LongLivedSession
