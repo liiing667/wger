@@ -19,10 +19,11 @@
 from django.conf import settings
 from django.core.cache import cache
 from django.db.models import Q
+from django.utils.translation import gettext_lazy as _
 
 # Third Party
 from drf_spectacular.utils import extend_schema
-from rest_framework import viewsets
+from rest_framework import status, viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
 
@@ -51,8 +52,11 @@ from wger.manager.api.serializers import (
     SlotEntrySerializer,
     SlotSerializer,
     WeightConfigSerializer,
+    WorkoutCorrectionSerializer,
     WorkoutDayDataDisplayModeSerializer,
     WorkoutDayDataGymModeSerializer,
+    WorkoutLogChainMoveResultSerializer,
+    WorkoutLogGroupMoveSerializer,
     WorkoutLogSerializer,
     WorkoutSessionSerializer,
 )
@@ -71,8 +75,14 @@ from wger.manager.models import (
     Slot,
     SlotEntry,
     WeightConfig,
+    WorkoutCorrection,
     WorkoutLog,
     WorkoutSession,
+)
+from wger.manager.training_corrections import (
+    delete_workout_log,
+    get_log_chain,
+    move_log_chain,
 )
 from wger.utils.cache import CacheKeyMapper
 from wger.utils.viewsets import WgerOwnerObjectModelViewSet
@@ -328,6 +338,75 @@ class WorkoutLogViewSet(WgerOwnerObjectModelViewSet):
             (SlotEntry, 'slot_entry'),
             (WorkoutLog, 'next_log'),
         ]
+
+    def destroy(self, request, *args, **kwargs):
+        """Delete one set without cascading through its confirmed chain."""
+        log = self.get_object()
+        delete_workout_log(log, reason=str(_('Deleted through the REST API')))
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+    @extend_schema(responses={200: WorkoutLogSerializer(many=True)})
+    @action(detail=True, methods=['get'], url_path='chain', pagination_class=None)
+    def chain(self, request, pk):
+        """Return the ordered drop-set chain that contains this log."""
+        log = self.get_object()
+        chain = get_log_chain(log)
+        return Response(
+            WorkoutLogSerializer(chain, many=True, context=self.get_serializer_context()).data
+        )
+
+    @extend_schema(
+        request=WorkoutLogGroupMoveSerializer,
+        responses={200: WorkoutLogChainMoveResultSerializer},
+    )
+    @action(detail=True, methods=['post'], url_path='move-group', pagination_class=None)
+    def move_group(self, request, pk):
+        """Move the complete set chain to one consistent routine and session."""
+        log = self.get_object()
+        serializer = WorkoutLogGroupMoveSerializer(
+            data=request.data,
+            context=self.get_serializer_context(),
+        )
+        serializer.is_valid(raise_exception=True)
+        result = move_log_chain(
+            log,
+            target_routine=serializer.validated_data['routine'],
+            target_session=serializer.validated_data.get('session'),
+            reason=serializer.validated_data.get('reason', ''),
+        )
+        output = WorkoutLogChainMoveResultSerializer(
+            {'correction': result.correction, 'chain': result.chain},
+            context=self.get_serializer_context(),
+        )
+        return Response(output.data)
+
+
+class WorkoutCorrectionViewSet(viewsets.ReadOnlyModelViewSet):
+    """
+    Read-only audit records for training placement and chain deletions.
+    """
+
+    serializer_class = WorkoutCorrectionSerializer
+    is_private = True
+    filterset_fields = (
+        'kind',
+        'subject_id',
+        'correction_group',
+        'source_routine',
+        'target_routine',
+        'source_session',
+        'target_session',
+    )
+
+    def get_queryset(self):
+        if getattr(self, 'swagger_fake_view', False):
+            return WorkoutCorrection.objects.none()
+        return WorkoutCorrection.objects.filter(user=self.request.user).select_related(
+            'source_routine',
+            'target_routine',
+            'source_session',
+            'target_session',
+        )
 
 
 class RoutineDayViewSet(WgerOwnerObjectModelViewSet):

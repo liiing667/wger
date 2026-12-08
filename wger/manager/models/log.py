@@ -25,6 +25,7 @@ from django.db import (
     transaction,
 )
 from django.utils import timezone
+from django.utils.translation import gettext_lazy as _
 
 # wger
 from wger.core.models import (
@@ -73,7 +74,7 @@ class WorkoutLog(models.Model):
     next_log = models.ForeignKey(
         'self',
         editable=True,
-        on_delete=models.CASCADE,
+        on_delete=models.SET_NULL,
         null=True,
         default=None,
     )
@@ -265,6 +266,32 @@ class WorkoutLog(models.Model):
         if self.weight is not None and self.weight_unit is None:
             raise ValidationError('Weight unit must be present if weight has a value.')
 
+    def validate_placement(self):
+        """
+        Ensure the log, its session and its routine describe one workout.
+
+        The session is the training occasion and owns the routine summary. A
+        mismatch therefore means a partial correction rather than a valid log.
+        """
+        if not (self.routine_id and self.session_id):
+            return
+
+        session_routine_id = (
+            WorkoutSession.objects.filter(pk=self.session_id)
+            .values_list(
+                'routine_id',
+                flat=True,
+            )
+            .first()
+        )
+        if session_routine_id and self.routine_id != session_routine_id:
+            raise ValidationError(
+                {
+                    'routine': _('The routine must match the routine of the selected session.'),
+                    'session': _('The session must belong to the selected routine.'),
+                }
+            )
+
     def assign_session(self):
         """
         Attach this log to a session, creating one if nothing fits
@@ -341,6 +368,8 @@ class WorkoutLog(models.Model):
         # Auto-create a session only if the client didn't provide one.
         if not self.session_id:
             self.assign_session()
+
+        self.validate_placement()
 
         # If the user of next_log is not this user, remove foreign key
         if self.next_log and self.next_log.user != self.user:

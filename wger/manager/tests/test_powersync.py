@@ -24,6 +24,7 @@ from wger.manager.models import (
 # Pinned in test-routine-data.json
 ROUTINE_OWNED = 2  # user 'test'
 ROUTINE_OTHER = 1  # user 'admin'
+LOG_ROUTINE_OWNED = 3  # user 'test'; matches SESSION_OWNED.routine
 
 # Pinned in test-workout-session.json (owned by 'test', linked to ROUTINE_OWNED's user)
 SESSION_OWNED = 'bbbbbbbb-bbbb-bbbb-bbbb-000000000005'
@@ -49,7 +50,7 @@ class WorkoutLogPowerSyncTestCase(powersync_base_test.PowerSyncResourceTestCase)
     create_payload = {
         'id': 'aaaaaaaa-aaaa-aaaa-aaaa-000000000099',
         'date': '2030-01-15T10:00:00Z',
-        'routine': ROUTINE_OWNED,
+        'routine': LOG_ROUTINE_OWNED,
         'session': SESSION_OWNED,
         'exercise': EXERCISE_PUBLIC,
         'weight': '40.0',

@@ -188,13 +188,7 @@ def render_workout_day(
 def reset_routine_cache(instance: Routine, structure: bool = True):
     """Resets all caches related to a routine"""
 
-    cache.delete(CacheKeyMapper.routine_date_sequence_key(instance.id))
-    cache.delete(
-        CacheKeyMapper.routine_api_date_sequence_display_key(instance.id, instance.user_id)
-    )
-    cache.delete(CacheKeyMapper.routine_api_date_sequence_gym_key(instance.id, instance.user_id))
-    cache.delete(CacheKeyMapper.routine_api_logs(instance.id, instance.user_id))
-    cache.delete(CacheKeyMapper.routine_api_stats(instance.id, instance.user_id))
+    reset_routine_history_caches(instance.id, instance.user_id)
 
     if structure:
         cache.delete(CacheKeyMapper.routine_api_structure_key(instance.id, instance.user_id))
@@ -204,3 +198,12 @@ def reset_routine_cache(instance: Routine, structure: bool = True):
             for slot in day.slots.all():
                 for entry in slot.entries.all():
                     cache.delete(CacheKeyMapper.slot_entry_configs_key(entry.id))
+
+
+def reset_routine_history_caches(routine_id: int, user_id: int):
+    """Delete cached calendars, logs and statistics for one routine."""
+    cache.delete(CacheKeyMapper.routine_date_sequence_key(routine_id))
+    cache.delete(CacheKeyMapper.routine_api_date_sequence_display_key(routine_id, user_id))
+    cache.delete(CacheKeyMapper.routine_api_date_sequence_gym_key(routine_id, user_id))
+    cache.delete(CacheKeyMapper.routine_api_logs(routine_id, user_id))
+    cache.delete(CacheKeyMapper.routine_api_stats(routine_id, user_id))

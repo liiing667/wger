@@ -31,6 +31,10 @@ Progression requirements can now reference the top of the prescribed range via t
   `height`, `codec` and `codec_long`.
 * Workout logs have an optional `notes` field, so individual sets can get a note
   (e.g. form cues or how the set felt) in addition to the notes of the session.
+* Training corrections have an audited boundary. `POST /api/v2/workoutlog/<id>/move-group/`
+  moves a complete drop-set chain to one routine and session, `GET /api/v2/workoutlog/<id>/chain/`
+  returns the chain in head-to-tail order, and `GET /api/v2/workout-correction/` lists the
+  resulting move and set-deletion records with before/after snapshots.
 * Cloudflare Turnstile can be used as captcha on the registration and password
   reset forms, as an alternative to Google reCAPTCHA. The `CAPTCHA_PROVIDER`
   setting selects reCAPTCHA, Turnstile or no captcha, see the settings page in
@@ -53,6 +57,18 @@ Progression requirements can now reference the top of the prescribed range via t
   deletion continue to remove the corresponding history. Apply the usual database
   migrations when upgrading; previously deleted history cannot be restored by
   this change.
+* A workout log can no longer save a routine and an explicit session that belong
+  to different plans. Updates that correct placement move the connected set chain
+  atomically, and both the old and new routine summary caches are invalidated.
+  Existing rows with mismatched log and session plans are aligned by a migration,
+  which records the repair in the workout correction audit history.
+* Deleting the last set of a descending or drop-set chain no longer cascades to
+  the already confirmed preceding sets. The predecessor's `next_log` reference is
+  detached instead. REST and PowerSync deletes use the same safe chain rule.
+* Chain moves and deletions through the REST API or PowerSync are transactional:
+  a failure after the first related row rolls the whole correction back rather
+  than leaving the group split between two plans. Routine-less free workouts
+  continue to work.
 * Sets with "Until Failure" or "Max Reps" but no repetitions value keep their
   unit in the routine API and show it in the set text.
 * The exercise and ingredient syncs no longer hang forever when the remote

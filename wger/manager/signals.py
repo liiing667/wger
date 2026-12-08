@@ -16,7 +16,6 @@
 from functools import wraps
 
 # Django
-from django.core.cache import cache
 from django.core.exceptions import ObjectDoesNotExist
 from django.db.models.signals import (
     post_save,
@@ -27,7 +26,10 @@ from django.db.models.signals import (
 # wger
 from wger.core.models import UserProfile
 from wger.gym.helpers import get_user_last_activity
-from wger.manager.helpers import reset_routine_cache
+from wger.manager.helpers import (
+    reset_routine_cache,
+    reset_routine_history_caches,
+)
 from wger.manager.models import (
     AbstractChangeConfig,
     Day,
@@ -47,7 +49,6 @@ from wger.manager.models import (
     WorkoutLog,
     WorkoutSession,
 )
-from wger.utils.cache import CacheKeyMapper
 
 
 def ignore_missing_relations(handler):
@@ -107,17 +108,82 @@ def handle_config_change(sender, instance: AbstractChangeConfig, **kwargs):
 @ignore_missing_relations
 def handle_workout_log_change(sender, instance: WorkoutLog, **kwargs):
     update_activity_cache(sender, instance, **kwargs)
-    if instance.routine:
-        cache.delete(CacheKeyMapper.routine_api_logs(instance.routine.id, instance.user_id))
-        reset_routine_cache(instance.routine, structure=False)
+    routine_ids = set()
+    if instance.routine_id:
+        routine_ids.add(instance.routine_id)
+    if instance.session_id:
+        session_routine_id = (
+            WorkoutSession.objects.filter(pk=instance.session_id)
+            .values_list(
+                'routine_id',
+                flat=True,
+            )
+            .first()
+        )
+        if session_routine_id:
+            routine_ids.add(session_routine_id)
+
+    old_routine_id = getattr(instance, '_previous_routine_id', None)
+    old_session_id = getattr(instance, '_previous_session_id', None)
+    if old_routine_id:
+        routine_ids.add(old_routine_id)
+    if old_session_id:
+        old_session_routine_id = (
+            WorkoutSession.objects.filter(pk=old_session_id)
+            .values_list(
+                'routine_id',
+                flat=True,
+            )
+            .first()
+        )
+        if old_session_routine_id:
+            routine_ids.add(old_session_routine_id)
+
+    for routine_id in routine_ids:
+        reset_routine_history_caches(routine_id, instance.user_id)
 
 
 @ignore_missing_relations
 def handle_workout_session_change(sender, instance: WorkoutSession, **kwargs):
     update_activity_cache(sender, instance, **kwargs)
-    if instance.routine:
-        cache.delete(CacheKeyMapper.routine_api_logs(instance.routine.id, instance.user_id))
-        reset_routine_cache(instance.routine, structure=False)
+    routine_ids = {instance.routine_id} if instance.routine_id else set()
+    old_routine_id = getattr(instance, '_previous_routine_id', None)
+    if old_routine_id:
+        routine_ids.add(old_routine_id)
+    for routine_id in routine_ids:
+        reset_routine_history_caches(routine_id, instance.user_id)
+
+
+def remember_workout_log_relations(sender, instance: WorkoutLog, **kwargs):
+    """Store the pre-update plan and session so both routine caches clear."""
+    instance._previous_routine_id = None
+    instance._previous_session_id = None
+    if not instance.pk:
+        return
+    previous = (
+        WorkoutLog.objects.filter(pk=instance.pk)
+        .values_list(
+            'routine_id',
+            'session_id',
+        )
+        .first()
+    )
+    if previous is not None:
+        instance._previous_routine_id, instance._previous_session_id = previous
+
+
+def remember_workout_session_routine(sender, instance: WorkoutSession, **kwargs):
+    """Store the pre-update routine so moving a session clears both caches."""
+    instance._previous_routine_id = None
+    if instance.pk:
+        instance._previous_routine_id = (
+            WorkoutSession.objects.filter(pk=instance.pk)
+            .values_list(
+                'routine_id',
+                flat=True,
+            )
+            .first()
+        )
 
 
 def remember_time_zone(sender, instance: UserProfile, raw=False, **kwargs):
@@ -142,6 +208,8 @@ def handle_time_zone_change(sender, instance: UserProfile, created=False, raw=Fa
 post_save.connect(handle_workout_session_change, sender=WorkoutSession)
 post_save.connect(handle_workout_log_change, sender=WorkoutLog)
 
+pre_save.connect(remember_workout_log_relations, sender=WorkoutLog)
+pre_save.connect(remember_workout_session_routine, sender=WorkoutSession)
 pre_save.connect(remember_time_zone, sender=UserProfile)
 post_save.connect(handle_time_zone_change, sender=UserProfile)
 

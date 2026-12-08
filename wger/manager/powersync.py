@@ -13,6 +13,12 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with Workout Manager.  If not, see <http://www.gnu.org/licenses/>.
 
+# Standard Library
+import logging
+
+# Django
+from django.utils.translation import gettext_lazy as _
+
 # wger
 from wger.manager.api.serializers import (
     RoutineSerializer,
@@ -29,10 +35,14 @@ from wger.manager.models import (
     WorkoutLog,
     WorkoutSession,
 )
+from wger.manager.training_corrections import delete_workout_log
 from wger.utils.powersync import (
     PowerSyncHandler,
     register_handler,
 )
+
+
+logger = logging.getLogger(__name__)
 
 
 @register_handler
@@ -46,6 +56,14 @@ class WorkoutLogHandler(PowerSyncHandler):
     serializer_class = WorkoutLogSerializer
     viewset_class = WorkoutLogViewSet
     pass_user_id_in_context = True
+
+    def handle_delete(self, payload, user_id):
+        entry = self._get_or_none(payload, user_id)
+        if entry is None:
+            return self._ack_missing('delete', payload['id'])
+        delete_workout_log(entry, reason=str(_('Deleted through PowerSync')))
+        logger.debug(f'Deleted {self.label} {payload["id"]} for user {user_id}')
+        return None
 
 
 @register_handler

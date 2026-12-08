@@ -16,6 +16,7 @@
 # Django
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.utils import timezone
+from django.utils.translation import gettext_lazy as _
 
 # Third Party
 from rest_framework import serializers
@@ -39,9 +40,11 @@ from wger.manager.models import (
     Slot,
     SlotEntry,
     WeightConfig,
+    WorkoutCorrection,
     WorkoutLog,
     WorkoutSession,
 )
+from wger.manager.training_corrections import apply_log_update
 
 
 class RoutineSerializer(serializers.ModelSerializer):
@@ -493,6 +496,29 @@ class OwnerScopedSessionField(serializers.PrimaryKeyRelatedField):
         return WorkoutSession.objects.filter(user_id=user_id)
 
 
+class WorkoutCorrectionSerializer(serializers.ModelSerializer):
+    """
+    Immutable-looking audit record for a training placement correction.
+    """
+
+    class Meta:
+        model = WorkoutCorrection
+        fields = (
+            'id',
+            'kind',
+            'correction_group',
+            'subject_id',
+            'source_routine',
+            'target_routine',
+            'source_session',
+            'target_session',
+            'summary',
+            'reason',
+            'created',
+        )
+        read_only_fields = fields
+
+
 class WorkoutLogSerializer(serializers.ModelSerializer):
     """
     Workout log serializer
@@ -524,6 +550,40 @@ class WorkoutLogSerializer(serializers.ModelSerializer):
             'notes',
         )
 
+    def validate(self, attrs):
+        """Reject a new log that places one owned row in two different plans."""
+        session = attrs.get('session')
+        routine = attrs.get('routine')
+        if self.instance is None and session is not None:
+            if routine is None:
+                attrs['routine'] = session.routine
+            elif session.routine_id is not None and routine.pk != session.routine_id:
+                raise serializers.ValidationError(
+                    {
+                        'routine': _('The routine must match the routine of the selected session.'),
+                        'session': _('The session must belong to the selected routine.'),
+                    }
+                )
+        elif (
+            self.instance is not None
+            and 'routine' in attrs
+            and 'session' in attrs
+            and attrs['routine'] is not None
+            and attrs['session'] is not None
+            and attrs['session'].routine_id is not None
+            and attrs['routine'].pk != attrs['session'].routine_id
+        ):
+            raise serializers.ValidationError(
+                {
+                    'routine': _('The routine must match the routine of the selected session.'),
+                    'session': _('The session must belong to the selected routine.'),
+                }
+            )
+        return attrs
+
+    def update(self, instance, validated_data):
+        return apply_log_update(instance, validated_data)
+
     def save(self, **kwargs):
         """
         Answer the model validation in WorkoutLog.save() with a 400
@@ -532,6 +592,44 @@ class WorkoutLogSerializer(serializers.ModelSerializer):
             return super().save(**kwargs)
         except DjangoValidationError as e:
             raise serializers.ValidationError(e.messages)
+
+
+class WorkoutLogGroupMoveSerializer(serializers.Serializer):
+    """
+    Input for moving the complete chain containing a workout log.
+    """
+
+    routine = serializers.PrimaryKeyRelatedField(queryset=Routine.objects.none())
+    session = serializers.PrimaryKeyRelatedField(
+        queryset=WorkoutSession.objects.none(),
+        required=False,
+        allow_null=True,
+    )
+    reason = serializers.CharField(max_length=200, required=False, allow_blank=True)
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        user_id = self.context.get('user_id')
+        if user_id is None:
+            request = self.context.get('request')
+            user = getattr(request, 'user', None) if request else None
+            if user is not None and user.is_authenticated:
+                user_id = user.pk
+        self.fields['routine'].queryset = (
+            Routine.objects.filter(user_id=user_id)
+            if user_id is not None
+            else Routine.objects.none()
+        )
+        self.fields['session'].queryset = (
+            WorkoutSession.objects.filter(user_id=user_id)
+            if user_id is not None
+            else WorkoutSession.objects.none()
+        )
+
+
+class WorkoutLogChainMoveResultSerializer(serializers.Serializer):
+    correction = WorkoutCorrectionSerializer()
+    chain = WorkoutLogSerializer(many=True)
 
 
 class LogDisplaySerializer(serializers.Serializer):
