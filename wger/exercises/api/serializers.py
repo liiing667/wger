@@ -47,6 +47,7 @@ from wger.exercises.models import (
     ExerciseCategory,
     ExerciseComment,
     ExerciseImage,
+    ExerciseMerge,
     ExerciseVideo,
     Muscle,
     Translation,
@@ -196,6 +197,56 @@ class DeletionLogSerializer(serializers.ModelSerializer):
             'replaced_by',
             'timestamp',
             'comment',
+        )
+
+
+class ExerciseMergePlanSerializer(serializers.Serializer):
+    """Reviewable output of a merge before anything is changed."""
+
+    source = serializers.DictField(required=False)
+    replacement = serializers.DictField(required=False, allow_null=True)
+    conflicts = serializers.ListField(
+        child=serializers.DictField(),
+        required=False,
+    )
+    translations = serializers.DictField(required=False)
+    attribution = serializers.DictField(required=False)
+    main_image = serializers.DictField(required=False)
+    videos = serializers.DictField(required=False)
+    references = serializers.DictField(required=False)
+    transfer_media = serializers.BooleanField(required=False)
+    transfer_translations = serializers.BooleanField(required=False)
+
+
+class ExerciseMergeRequestSerializer(serializers.Serializer):
+    """Input for confirming or previewing a merge."""
+
+    replaced_by = serializers.UUIDField()
+    transfer_media = serializers.BooleanField(required=False, default=False)
+    transfer_translations = serializers.BooleanField(
+        required=False,
+        default=False,
+    )
+    confirm = serializers.BooleanField(required=False, default=True)
+
+
+class ExerciseMergeSerializer(serializers.ModelSerializer):
+    """Persistent state of an exercise merge."""
+
+    class Meta:
+        model = ExerciseMerge
+        fields = (
+            'id',
+            'uuid',
+            'source_uuid',
+            'replacement_uuid',
+            'status',
+            'transfer_media',
+            'transfer_translations',
+            'plan',
+            'error',
+            'created',
+            'updated',
         )
 
 

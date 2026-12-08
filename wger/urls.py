@@ -176,6 +176,11 @@ router.register(
     basename='deletion-log',
 )
 router.register(
+    r'exercise-merge',
+    exercises_api_views.ExerciseMergeViewSet,
+    basename='exercise-merge',
+)
+router.register(
     r'exercisecategory',
     exercises_api_views.ExerciseCategoryViewSet,
     basename='exercisecategory',

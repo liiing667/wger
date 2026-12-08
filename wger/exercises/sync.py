@@ -50,6 +50,7 @@ from wger.exercises.models import (
     ExerciseCategory,
     ExerciseComment,
     ExerciseImage,
+    ExerciseMerge,
     ExerciseVideo,
     Muscle,
     Translation,
@@ -301,6 +302,16 @@ def handle_deleted_entries(
 
     """Delete exercises that were removed on the server"""
     print_fn('*** Deleting exercise data that was removed on the server...')
+
+    for job in ExerciseMerge.objects.exclude(
+        status=ExerciseMerge.STATUS_COMPLETED,
+    ).filter(replacement_uuid__isnull=False):
+        try:
+            job.resume()
+        except Exception as error:
+            print_fn(f'Could not resume merge {job.uuid}: {error}')
+            continue
+        print_fn(f'Resumed merge {job.uuid} ({job.status})')
 
     url = make_uri(DELETION_LOG_ENDPOINT, server_url=remote_url, query={'limit': 100})
 

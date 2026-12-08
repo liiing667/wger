@@ -55,6 +55,13 @@ Progression requirements can now reference the top of the prescribed range via t
   this change.
 * Sets with "Until Failure" or "Max Reps" but no repetitions value keep their
   unit in the routine API and show it in the set text.
+* Merging duplicate exercises now shows the description, attribution, main
+  image and workout reference conflicts first and keeps both sides unchanged
+  until the merge is confirmed. Confirmed merges keep same-language source
+  descriptions and authors, leave a single main image, keep workout history on
+  the replacement, and record pending media moves so a failed file path update
+  never points at bytes that cannot be read. A pending merge can be resumed
+  from `/api/v2/exercise-merge/`.
 * The exercise and ingredient syncs no longer hang forever when the remote
   server stops answering. Requests to it now time out, see
   `WGER_REQUEST_TIMEOUT`.

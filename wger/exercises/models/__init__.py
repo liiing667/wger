@@ -22,6 +22,11 @@ from .deletion_log import DeletionLog
 from .equipment import Equipment
 from .exercise_alias import Alias
 from .image import ExerciseImage
+from .merge import (
+    ExerciseMerge,
+    ExerciseMergeJob,
+    PendingExerciseMerge,
+)
 from .muscle import Muscle
 from .translation import Translation
 from .video import ExerciseVideo

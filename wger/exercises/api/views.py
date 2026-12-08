@@ -54,6 +54,9 @@ from wger.exercises.api.serializers import (
     ExerciseCommentSerializer,
     ExerciseImageSerializer,
     ExerciseInfoSerializer,
+    ExerciseMergePlanSerializer,
+    ExerciseMergeRequestSerializer,
+    ExerciseMergeSerializer,
     ExerciseSerializer,
     ExerciseSubmissionSerializer,
     ExerciseTranslationSerializer,
@@ -69,6 +72,7 @@ from wger.exercises.models import (
     ExerciseCategory,
     ExerciseComment,
     ExerciseImage,
+    ExerciseMerge,
     ExerciseVideo,
     Muscle,
     Translation,
@@ -120,33 +124,40 @@ class ExerciseViewSet(ModelViewSet):
             action_object=serializer.instance,
         )
 
-    def perform_destroy(self, instance: Exercise):
-        """Manually delete the exercise and set the replacement, if any"""
-
-        uuid = self.request.query_params.get('replaced_by', '')
+    def _merge_options(self, data, query_params):
+        """Collect the replacement and transfer flags from body or query string."""
+        replace_by = data.get('replaced_by', '') or query_params.get('replaced_by', '')
         try:
-            UUID(uuid, version=4)
+            UUID(str(replace_by), version=4)
         except ValueError:
-            uuid = None
+            replace_by = None
 
-        # An exercise can't be replaced by itself, treat it as a plain deletion
-        if uuid == str(instance.uuid):
-            uuid = None
+        transfer_media = bool(data.get('transfer_media') or 'transfer_media' in query_params)
+        transfer_translations = bool(
+            data.get('transfer_translations') or 'transfer_translations' in query_params
+        )
+        return replace_by, transfer_media, transfer_translations
 
-        transfer_media = 'transfer_media' in self.request.query_params
-        transfer_translations = 'transfer_translations' in self.request.query_params
-
-        replacement = Exercise.objects.filter(uuid=uuid).first() if uuid else None
+    def _merge_instance(
+        self,
+        instance: Exercise,
+        replace_by,
+        transfer_media,
+        transfer_translations,
+    ):
+        """Delete the source and keep its workout references on the replacement."""
+        replacement = Exercise.objects.filter(uuid=replace_by).first() if replace_by else None
 
         deleted_repr = str(instance)
         deleted_uuid = str(instance.uuid)
 
         instance.delete(
-            replace_by=uuid,
+            replace_by=replace_by,
             transfer_media=transfer_media,
             transfer_translations=transfer_translations,
         )
 
+        job = ExerciseMerge.objects.filter(source_uuid=deleted_uuid).first()
         if replacement:
             actstream_action.send(
                 self.request.user,
@@ -156,6 +167,8 @@ class ExerciseViewSet(ModelViewSet):
                 deleted_repr=deleted_repr,
                 transfer_media=transfer_media,
                 transfer_translations=transfer_translations,
+                merge_uuid=str(job.uuid) if job else None,
+                merge_status=job.status if job else None,
             )
         else:
             actstream_action.send(
@@ -165,6 +178,106 @@ class ExerciseViewSet(ModelViewSet):
                 deleted_repr=deleted_repr,
                 model_type='exercise',
             )
+
+        return job
+
+    def destroy(self, request, *args, **kwargs):
+        """
+        Keep both sides unchanged when the request asks for a preview.
+        """
+        instance = self.get_object()
+        replace_by, transfer_media, transfer_translations = self._merge_options(
+            request.data,
+            request.query_params,
+        )
+        preview = any(
+            key in request.query_params for key in ('preview', 'dry_run')
+        ) or request.query_params.get('confirm', '').lower() in ('false', '0', 'no')
+
+        if preview:
+            return Response(
+                instance.merge_preview(
+                    replace_by=replace_by,
+                    transfer_media=transfer_media,
+                    transfer_translations=transfer_translations,
+                )
+            )
+        return super().destroy(request, *args, **kwargs)
+
+    def perform_destroy(self, instance: Exercise):
+        """Manually delete the exercise and set the replacement, if any"""
+
+        replace_by, transfer_media, transfer_translations = self._merge_options(
+            self.request.query_params,
+            self.request.query_params,
+        )
+        self._merge_instance(
+            instance,
+            replace_by,
+            transfer_media,
+            transfer_translations,
+        )
+
+    @extend_schema(responses=ExerciseMergePlanSerializer)
+    @action(detail=True, methods=['get'], url_path='merge-preview')
+    def merge_preview(self, request, pk=None):
+        """Return the conflicts and both sides without applying the merge."""
+        instance = self.get_object()
+        replace_by, transfer_media, transfer_translations = self._merge_options(
+            request.query_params,
+            request.query_params,
+        )
+        return Response(
+            instance.merge_preview(
+                replace_by=replace_by,
+                transfer_media=transfer_media,
+                transfer_translations=transfer_translations,
+            )
+        )
+
+    @extend_schema(
+        request=ExerciseMergeRequestSerializer,
+        responses={200: ExerciseMergeSerializer},
+    )
+    @action(detail=True, methods=['post'], url_path='merge')
+    def merge(self, request, pk=None):
+        """
+        Confirm a merge. Without ``confirm`` the response is still a preview.
+        """
+        instance = self.get_object()
+        replace_by, transfer_media, transfer_translations = self._merge_options(
+            request.data,
+            request.query_params,
+        )
+        if not replace_by:
+            return Response(
+                {'detail': 'A valid replaced_by UUID is required.'},
+                status=400,
+            )
+
+        confirm = request.data.get('confirm', True)
+        if confirm in (
+            False,
+            'false',
+            'False',
+            0,
+            '0',
+        ):
+            return Response(
+                instance.merge_preview(
+                    replace_by=replace_by,
+                    transfer_media=transfer_media,
+                    transfer_translations=transfer_translations,
+                )
+            )
+
+        job = self._merge_instance(
+            instance,
+            replace_by,
+            transfer_media,
+            transfer_translations,
+        )
+        return Response(ExerciseMergeSerializer(job).data if job else {})
 
 
 class ExerciseTranslationViewSet(ModelViewSet):
@@ -332,6 +445,39 @@ class DeletionLogViewSet(viewsets.ReadOnlyModelViewSet):
         'uuid',
         'replaced_by',
     )
+
+
+class ExerciseMergeViewSet(viewsets.ReadOnlyModelViewSet):
+    """
+    API endpoint for pending and completed exercise merges.
+
+    A merge that failed while moving media files keeps its record here so the
+    operation can be inspected and continued.
+    """
+
+    queryset = ExerciseMerge.objects.all()
+    serializer_class = ExerciseMergeSerializer
+    ordering_fields = '__all__'
+    ordering = ['-created', '-id']
+    filterset_fields = (
+        'source_uuid',
+        'replacement_uuid',
+        'status',
+    )
+
+    def get_permissions(self):
+        if self.action == 'resume':
+            return [CanContributeExercises()]
+        return []
+
+    @extend_schema(request=None, responses={200: ExerciseMergeSerializer})
+    @action(detail=True, methods=['post'])
+    def resume(self, request, pk=None):
+        """Continue an interrupted merge from its stored plan."""
+        job = self.get_object()
+        job.resume()
+        job.refresh_from_db()
+        return Response(ExerciseMergeSerializer(job).data)
 
 
 class ExerciseCategoryViewSet(viewsets.ReadOnlyModelViewSet):

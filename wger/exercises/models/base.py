@@ -18,10 +18,8 @@
 import datetime
 import uuid
 from typing import (
-    Callable,
     List,
     Optional,
-    Type,
 )
 
 # Django
@@ -59,32 +57,12 @@ from .equipment import Equipment
 from .muscle import Muscle
 
 
-def _relocate_media_files(
-    model: Type[models.Model],
-    pks: List[int],
-    field_name: str,
-    upload_to: Callable,
-) -> None:
-    """
-    Move each media file to the path that ``upload_to`` computes for its (already
-    reassigned) exercise, then update the stored name
-    """
+def _relocate_media_files(job) -> None:
+    """Move and verify the files recorded in an exercise merge."""
+    # wger
+    from wger.exercises.merge import relocate_media_moves
 
-    for obj in model.objects.filter(pk__in=pks):
-        field = getattr(obj, field_name)
-        old_name = field.name
-        if not old_name:
-            continue
-
-        target = upload_to(obj, old_name)
-        storage = field.storage
-        if target == old_name or not storage.exists(old_name):
-            continue
-
-        with storage.open(old_name) as media_file:
-            new_name = storage.save(target, media_file)
-        storage.delete(old_name)
-        model.objects.filter(pk=obj.pk).update(**{field_name: new_name})
+    relocate_media_moves(job)
 
 
 class Exercise(AbstractLicenseModel, AbstractHistoryMixin, models.Model):
@@ -277,6 +255,77 @@ class Exercise(AbstractLicenseModel, AbstractHistoryMixin, models.Model):
 
         reset_exercise_api_cache(self.uuid)
 
+    def _resolve_replacement(self, replace_by):
+        """Return the exercise base that should receive this exercise's content."""
+        if hasattr(replace_by, 'uuid'):
+            replace_by = str(replace_by.uuid)
+        if not replace_by or str(replace_by) == str(self.uuid):
+            return None
+        try:
+            return Exercise.objects.get(uuid=replace_by)
+        except Exercise.DoesNotExist:
+            return None
+
+    def merge_preview(
+        self,
+        replace_by: str = None,
+        transfer_media: bool = False,
+        transfer_translations: bool = False,
+        replacement=None,
+    ) -> dict:
+        """Describe the merge and its conflicts without changing either side."""
+        # wger
+        from wger.exercises.merge import build_merge_plan
+
+        if replace_by is None:
+            replace_by = replacement
+        replacement = self._resolve_replacement(replace_by)
+        if replacement is None:
+            return {
+                'source': {
+                    'pk': self.pk,
+                    'uuid': str(self.uuid),
+                    'name': self.get_translation().name if self.get_translation() else '',
+                },
+                'replacement': None,
+                'conflicts': [],
+                'transfer_media': transfer_media,
+                'transfer_translations': transfer_translations,
+            }
+        return build_merge_plan(
+            self,
+            replacement,
+            transfer_media=transfer_media,
+            transfer_translations=transfer_translations,
+        )
+
+    def preview_merge(self, replace_by=None, **kwargs) -> dict:
+        """Alias for :meth:`merge_preview`."""
+        return self.merge_preview(replace_by=replace_by, **kwargs)
+
+    def merge(
+        self,
+        replace_by=None,
+        transfer_media: bool = False,
+        transfer_translations: bool = False,
+        preview: bool = False,
+        replacement=None,
+    ):
+        """Merge this exercise into another one, optionally returning the plan."""
+        if replace_by is None:
+            replace_by = replacement
+        if preview:
+            return self.merge_preview(
+                replace_by=replace_by,
+                transfer_media=transfer_media,
+                transfer_translations=transfer_translations,
+            )
+        return self.delete(
+            replace_by=replace_by,
+            transfer_media=transfer_media,
+            transfer_translations=transfer_translations,
+        )
+
     def delete(
         self,
         using=None,
@@ -284,30 +333,37 @@ class Exercise(AbstractLicenseModel, AbstractHistoryMixin, models.Model):
         replace_by: str = None,
         transfer_media: bool = False,
         transfer_translations: bool = False,
+        preview: bool = False,
+        dry_run: bool = False,
+        confirm: bool = True,
     ):
         """
         Save entry to deletion log and optionally replace references in
         workout logs and routines before deleting.
 
-        If ``transfer_media`` is set and a replacement is given, all images and
-        videos of this exercise are reassigned to the replacement before
-        deletion.
+        With ``preview`` set, return the merge plan and keep both sides
+        unchanged.
 
-        If ``transfer_translations`` is set and a replacement is given, all
-        translations whose language is not yet present on the replacement are
-        reassigned.
+        A merge records a persistent job before it changes any row. The job is
+        resumed if the source still exists, and only the media files are moved
+        after the database commit. A failed path update leaves the old,
+        readable file in place.
         """
+        if preview or dry_run or not confirm:
+            return self.merge_preview(
+                replace_by=replace_by,
+                transfer_media=transfer_media,
+                transfer_translations=transfer_translations,
+            )
+
         # wger
-        from wger.exercises.models import DeletionLog
-        from wger.exercises.models.image import (
-            ExerciseImage,
-            exercise_image_upload_dir,
+        from wger.exercises.merge import (
+            build_merge_plan,
+            merge_exercise_attribution,
+            merge_translations,
+            transfer_media as transfer_media_content,
         )
-        from wger.exercises.models.translation import Translation
-        from wger.exercises.models.video import (
-            ExerciseVideo,
-            exercise_video_upload_dir,
-        )
+        from wger.exercises.models import DeletionLog, ExerciseMerge
         from wger.manager.helpers import reset_routine_cache
         from wger.manager.models import (
             Routine,
@@ -315,90 +371,131 @@ class Exercise(AbstractLicenseModel, AbstractHistoryMixin, models.Model):
         )
         from wger.manager.models.slot_entry import SlotEntry
 
-        replacement = None
-        if replace_by:
-            # An exercise can't be replaced by itself
-            if str(replace_by) == str(self.uuid):
-                replace_by = None
-            else:
-                try:
-                    replacement = Exercise.objects.get(uuid=replace_by)
-                except Exercise.DoesNotExist:
-                    replace_by = None
+        replacement = self._resolve_replacement(replace_by)
+        replace_by = str(replacement.uuid) if replacement is not None else None
 
-        # Wrap everything in a single transaction so the deletion-log entry,
-        # the reference repointing and the delete itself are all-or-nothing.
-        # Otherwise a failing delete would leave the exercise behind with its
-        # references already moved to the replacement.
-        with transaction.atomic():
-            DeletionLog.objects.update_or_create(
-                uuid=self.uuid,
+        existing_job = ExerciseMerge.objects.filter(source_uuid=self.uuid).first()
+        if existing_job is not None and not Exercise.objects.filter(pk=self.pk).exists():
+            existing_job.resume()
+            return (0, {})
+
+        if replacement is None:
+            existing_job = None
+
+        plan = None
+        job = None
+        if replacement is not None:
+            plan = build_merge_plan(
+                self,
+                replacement,
+                transfer_media=transfer_media,
+                transfer_translations=transfer_translations,
+            )
+            job, _ = ExerciseMerge.objects.update_or_create(
+                source_uuid=self.uuid,
                 defaults={
-                    'model_type': DeletionLog.MODEL_EXERCISE,
-                    'comment': f'Exercise base of {self.get_translation(ENGLISH_SHORT_NAME)}',
-                    'replaced_by': replace_by,
+                    'replacement_uuid': replacement.uuid,
+                    'status': ExerciseMerge.STATUS_IN_PROGRESS,
+                    'transfer_media': transfer_media,
+                    'transfer_translations': transfer_translations,
+                    'plan': plan,
+                    'error': '',
                 },
             )
+            job.plan = plan
 
-            # Replace references in workout logs and routines before deleting,
-            # so that user data is not lost on this instance
-            if replacement:
-                # Repointing the references with a bulk .update() bypasses the
-                # signals that keep the routine caches fresh. Collect the
-                # affected ones first, then reset their caches explicitly,
-                # otherwise the cached routine structure keeps pointing at this
-                # now-deleted exercise.
-                routine_ids = set(
-                    SlotEntry.objects.filter(exercise=self).values_list(
-                        'slot__day__routine_id', flat=True
-                    )
+        try:
+            # Wrap everything in a single transaction so the deletion-log entry,
+            # the reference repointing and the delete itself are all-or-nothing.
+            # Otherwise a failing delete would leave the exercise behind with its
+            # references already moved to the replacement.
+            with transaction.atomic():
+                DeletionLog.objects.update_or_create(
+                    uuid=self.uuid,
+                    defaults={
+                        'model_type': DeletionLog.MODEL_EXERCISE,
+                        'comment': (f'Exercise base of {self.get_translation(ENGLISH_SHORT_NAME)}'),
+                        'replaced_by': replace_by,
+                    },
                 )
-                routine_ids.update(
-                    WorkoutLog.objects.filter(exercise=self).values_list('routine_id', flat=True)
-                )
-                routine_ids.discard(None)
 
-                SlotEntry.objects.filter(exercise=self).update(exercise=replacement)
-                WorkoutLog.objects.filter(exercise=self).update(exercise=replacement)
-
-                for routine in Routine.objects.filter(id__in=routine_ids):
-                    reset_routine_cache(routine)
-
-                if transfer_media:
-                    image_pks = list(
-                        ExerciseImage.objects.filter(exercise=self).values_list('pk', flat=True)
-                    )
-                    video_pks = list(
-                        ExerciseVideo.objects.filter(exercise=self).values_list('pk', flat=True)
-                    )
-                    ExerciseImage.objects.filter(pk__in=image_pks).update(exercise=replacement)
-                    ExerciseVideo.objects.filter(pk__in=video_pks).update(exercise=replacement)
-
-                    # Move the underlying files so their path (keyed on the exercise
-                    # id) matches the new owner. Deferred to on_commit because the
-                    # file operations are not part of this transaction so if the delete
-                    # rolls back, no file is touched.
-                    transaction.on_commit(
-                        lambda: _relocate_media_files(
-                            ExerciseImage, image_pks, 'image', exercise_image_upload_dir
+                # Replace references in workout logs and routines before deleting,
+                # so that user data is not lost on this instance
+                if replacement:
+                    # Repointing the references with a bulk .update() bypasses the
+                    # signals that keep the routine caches fresh. Collect the
+                    # affected ones first, then reset their caches explicitly,
+                    # otherwise the cached routine structure keeps pointing at this
+                    # now-deleted exercise.
+                    routine_ids = set(
+                        SlotEntry.objects.filter(exercise=self).values_list(
+                            'slot__day__routine_id', flat=True
                         )
                     )
-                    transaction.on_commit(
-                        lambda: _relocate_media_files(
-                            ExerciseVideo, video_pks, 'video', exercise_video_upload_dir
+                    routine_ids.update(
+                        WorkoutLog.objects.filter(exercise=self).values_list(
+                            'routine_id', flat=True
                         )
                     )
+                    routine_ids.discard(None)
 
-                if transfer_translations:
-                    existing_languages = Translation.objects.filter(
-                        exercise=replacement,
-                    ).values_list('language_id', flat=True)
-                    Translation.objects.filter(exercise=self).exclude(
-                        language_id__in=list(existing_languages),
-                    ).update(exercise=replacement)
+                    SlotEntry.objects.filter(exercise=self).update(exercise=replacement)
+                    WorkoutLog.objects.filter(exercise=self).update(exercise=replacement)
 
-            reset_exercise_api_cache(str(self.uuid))
-            if replacement:
-                reset_exercise_api_cache(str(replacement.uuid))
+                    for routine in Routine.objects.filter(id__in=routine_ids):
+                        reset_routine_cache(routine)
 
-            return super().delete(using, keep_parents)
+                    merge_exercise_attribution(self, replacement, plan)
+                    merge_translations(self, replacement, plan)
+                    transfer_media_content(self, replacement, plan)
+                    if job is not None:
+                        job.plan = plan
+                        job.save(update_fields=['plan', 'updated'])
+
+                reset_exercise_api_cache(str(self.uuid))
+                if replacement:
+                    reset_exercise_api_cache(str(replacement.uuid))
+
+                result = super().delete(using, keep_parents)
+
+            if job is not None:
+                plan = job.plan
+                job.status = ExerciseMerge.STATUS_MERGED
+                job.error = ''
+                job.save(update_fields=['plan', 'status', 'error', 'updated'])
+
+                moves = plan.get('media', {}).get('moves', [])
+                if moves:
+                    try:
+                        _relocate_media_files(job)
+                    except Exception as error:
+                        job.status = ExerciseMerge.STATUS_MEDIA_PENDING
+                        job.error = str(error)
+                        job.save(update_fields=['plan', 'status', 'error', 'updated'])
+                    else:
+                        # wger
+                        from wger.exercises.merge import media_move_finished
+
+                        pending = [move for move in moves if not media_move_finished(move)]
+                        if pending:
+                            job.status = ExerciseMerge.STATUS_MEDIA_PENDING
+                            job.error = '; '.join(
+                                move.get('error', 'pending')
+                                for move in pending
+                                if move.get('error')
+                            )
+                        else:
+                            job.status = ExerciseMerge.STATUS_COMPLETED
+                            job.error = ''
+                        job.save(update_fields=['plan', 'status', 'error', 'updated'])
+                else:
+                    job.status = ExerciseMerge.STATUS_COMPLETED
+                    job.save(update_fields=['plan', 'status', 'error', 'updated'])
+
+            return result
+        except Exception as error:
+            if job is not None:
+                job.status = ExerciseMerge.STATUS_FAILED
+                job.error = str(error)
+                job.save(update_fields=['plan', 'status', 'error', 'updated'])
+            raise
