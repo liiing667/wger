@@ -1,0 +1,89 @@
+{% extends "base.html" %}
+{% load i18n wger_extras django_bootstrap_breadcrumbs %}
+
+{% block title %}{% translate 'Contract revision' %} #{{ object.pk }}{% endblock %}
+
+{% block breadcrumbs %}
+    {{ block.super }}
+
+    {% if perms.gym.manage_gyms %}
+        {% breadcrumb "Gyms" "gym:gym:list" %}
+    {% endif %}
+    {% breadcrumb_raw object.contract.member.userprofile.gym "gym:gym:user-list" object.contract.member.userprofile.gym.pk %}
+    {% breadcrumb_raw object.contract.member|format_username "core:user:overview" object.contract.member.pk %}
+    {% breadcrumb "Contracts" "gym:contract:list" object.contract.member.pk %}
+    {% breadcrumb "Revision history" "gym:contract:revisions" object.contract.pk %}
+    {% breadcrumb "Revision" "gym:contract:revision-detail" object.pk %}
+{% endblock %}
+
+{% block content %}
+    <div class="d-flex justify-content-between align-items-center mb-3">
+        <h3 class="mb-0">
+            {% translate 'Revision' %} #{{ object.pk }}
+            {% if object.sequence %}<small class="text-muted">({{ object.sequence }})</small>{% endif %}
+        </h3>
+        <div>
+            <a class="btn btn-light btn-sm" href="{% url 'gym:contract:view' object.contract.pk %}">
+                {% translate 'Contract detail' %}
+            </a>
+            <a class="btn btn-primary btn-sm" href="{% url 'gym:contract:revisions' object.contract.pk %}">
+                {% translate 'All revisions' %}
+            </a>
+        </div>
+    </div>
+
+    <div class="card mb-4">
+        <div class="card-body">
+            <dl class="row mb-0">
+                <dt class="col-sm-3">{% translate 'Status' %}</dt>
+                <dd class="col-sm-9">
+                    {{ object.get_status_display }}
+                    <span class="text-muted">({{ object.get_kind_display }})</span>
+                </dd>
+                <dt class="col-sm-3">{% translate 'Submitted by' %}</dt>
+                <dd class="col-sm-9">{{ object.submitted_by|format_username }} at {{ object.submitted_at|date:'Y-m-d H:i' }}</dd>
+                {% if object.confirmed_by %}
+                    <dt class="col-sm-3">{% translate 'Resolved by' %}</dt>
+                    <dd class="col-sm-9">{{ object.confirmed_by|format_username }} at {{ object.confirmed_at|date:'Y-m-d H:i' }}</dd>
+                {% endif %}
+                {% if object.explanation %}
+                    <dt class="col-sm-3">{% translate 'Explanation' %}</dt>
+                    <dd class="col-sm-9" style="white-space: pre-line;">{{ object.explanation }}</dd>
+                {% endif %}
+            </dl>
+        </div>
+    </div>
+
+    {% if object.is_pending %}
+        <div class="alert alert-warning">
+            {% translate 'This submission has not been applied yet.' %}
+            <a class="alert-link" href="{{ object.get_review_url }}">{% translate 'Open conflict review' %}</a>
+        </div>
+    {% endif %}
+
+    <h4>{% translate 'Change comparison' %}</h4>
+    <div class="table-responsive">
+        <table class="table table-bordered table-striped align-middle">
+            <thead>
+            <tr>
+                <th style="width: 20%;">{% translate 'Field' %}</th>
+                <th style="width: 38%;">{% translate 'Previous terms' %}</th>
+                <th style="width: 38%;">{% translate 'Resulting terms' %}</th>
+                <th style="width: 4%;"></th>
+            </tr>
+            </thead>
+            <tbody>
+            {% for row in comparison_rows %}
+                <tr class="{% if row.changed %}table-success{% endif %}">
+                    <th>{{ row.label }}</th>
+                    <td>{{ row.old }}</td>
+                    <td>{{ row.new }}</td>
+                    <td>
+                        {% if row.changed %}<span class="{% fa_class 'arrow-right' %}"></span>{% endif %}
+                    </td>
+                </tr>
+            {% endfor %}
+            </tbody>
+        </table>
+    </div>
+{% endblock %}

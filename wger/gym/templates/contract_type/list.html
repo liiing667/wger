@@ -30,6 +30,20 @@
                             {% translate 'Edit' as text %}
                             {% url 'gym:contract_type:edit' contract_type.pk as url %}
                             {% modal_link url=url text=text css_class='dropdown-item' %}
+
+                            {% if contract_type.is_active %}
+                                {% translate 'Retire' as text %}
+                                {% url 'gym:contract_type:retire' contract_type.pk as url %}
+                                {% modal_link url=url text=text css_class='dropdown-item' %}
+                            {% else %}
+                                <form method="post" action="{% url 'gym:contract_type:reactivate' contract_type.pk %}"
+                                      class="d-inline">
+                                    {% csrf_token %}
+                                    <button type="submit" class="dropdown-item">
+                                        {% translate 'Reactivate' %}
+                                    </button>
+                                </form>
+                            {% endif %}
                         {% endif %}
 
                         {% if perms.gym.delete_contracttype %}
@@ -38,15 +52,43 @@
                             {% modal_link url=url text=text css_class='dropdown-item' %}
                         {% endif %}
                     </div>
+
+                    {% if perms.gym.change_contracttype and contract_type.is_active %}
+                        <form method="post" action="{% url 'gym:contract_type:retire' contract_type.pk %}"
+                              class="d-inline ms-1">
+                            {% csrf_token %}
+                            <button type="submit" class="btn btn-outline-warning btn-sm"
+                                    data-disable-on-submit>
+                                {% translate 'Retire' %}
+                            </button>
+                        </form>
+                    {% endif %}
                 </div>
 
 
                 <h4 class="list-group-item-heading">
                     {{ contract_type.name }}
+                    {% if contract_type.is_active %}
+                        <span class="badge text-bg-success align-middle">{% translate 'Active' %}</span>
+                    {% else %}
+                        <span class="badge text-bg-secondary align-middle">{% translate 'Retired' %}</span>
+                        {% if contract_type.retired_at %}
+                            <small class="text-muted align-middle">
+                                {{ contract_type.retired_at|date:'Y-m-d' }}
+                            </small>
+                        {% endif %}
+                    {% endif %}
                 </h4>
 
                 <p class="list-group-item-text"
                    style="white-space: pre-line;">{{ contract_type.description }}</p>
+                <small class="text-muted">
+                    {% blocktranslate count contract_count=contract_type.contract_set.count %}
+                        Referenced by {{ contract_count }} contract
+                    {% plural %}
+                        Referenced by {{ contract_count }} contracts
+                    {% endblocktranslate %}
+                </small>
             </li>
             {% empty %}
             <li class="list-group-item">

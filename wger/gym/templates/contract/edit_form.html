@@ -1,0 +1,23 @@
+{% load i18n crispy_forms_tags %}
+
+{% if pending_revisions %}
+    <div class="alert alert-warning">
+        <strong>{% translate 'Unconfirmed contract changes' %}</strong>
+        <ul class="mb-0">
+            {% for revision in pending_revisions %}
+                <li>
+                    #{{ revision.pk }}:
+                    <a class="alert-link" href="{{ revision.get_review_url }}">
+                        {% translate 'Review conflict' %}
+                    </a>
+                </li>
+            {% endfor %}
+        </ul>
+        <div class="mt-1">
+            {% translate 'These submissions are not effective until confirmed.' %}
+        </div>
+    </div>
+{% endif %}
+
+<h4>{{ title }}</h4>
+{% crispy form %}

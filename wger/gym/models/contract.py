@@ -21,6 +21,7 @@ import datetime
 from django.contrib.auth.models import User
 from django.db import models as m
 from django.urls import reverse
+from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 
 # Local
@@ -63,11 +64,55 @@ class ContractType(m.Model):
     Free text field for additional information
     """
 
+    is_active = m.BooleanField(
+        verbose_name=_('Active'),
+        default=True,
+        help_text=_('Inactive types can no longer be selected for new contracts.'),
+    )
+    """Whether the type is available for future contracts"""
+
+    retired_at = m.DateTimeField(
+        verbose_name=_('Retired at'),
+        blank=True,
+        null=True,
+    )
+    """When the type was retired"""
+
+    retired_by = m.ForeignKey(
+        User,
+        verbose_name=_('Retired by'),
+        blank=True,
+        null=True,
+        related_name='retired_contract_types',
+        on_delete=m.SET_NULL,
+    )
+    """Manager who retired the type"""
+
     def __str__(self):
         """
         Return a more human-readable representation
         """
         return self.name
+
+    def retire(self, user=None):
+        """
+        Stop the type from being offered to new contracts while keeping references.
+        """
+        if not self.is_active:
+            return
+        self.is_active = False
+        self.retired_at = timezone.now()
+        self.retired_by = user
+        self.save(update_fields=['is_active', 'retired_at', 'retired_by'])
+
+    def reactivate(self):
+        """
+        Make the type available for new contracts again.
+        """
+        self.is_active = True
+        self.retired_at = None
+        self.retired_by = None
+        self.save(update_fields=['is_active', 'retired_at', 'retired_by'])
 
     def get_owner_object(self):
         """
@@ -192,11 +237,33 @@ class Contract(m.Model):
         blank=True,
         null=True,
         verbose_name=_('Contract type'),
-        on_delete=m.CASCADE,
+        on_delete=m.PROTECT,
     )
     """
     Optional type of contract
     """
+
+    contract_type_name = m.CharField(
+        verbose_name=_('Contract type name at agreement'),
+        max_length=25,
+        blank=True,
+        default='',
+    )
+    """Name of the type terms captured when the contract revision was agreed"""
+
+    contract_type_description = m.TextField(
+        verbose_name=_('Contract type terms at agreement'),
+        blank=True,
+        default='',
+    )
+    """Description of the type terms captured when the contract revision was agreed"""
+
+    version = m.PositiveIntegerField(
+        verbose_name=_('Version'),
+        default=1,
+        editable=False,
+    )
+    """Optimistic concurrency version represented by the current effective revision"""
 
     options = m.ManyToManyField(
         ContractOption,

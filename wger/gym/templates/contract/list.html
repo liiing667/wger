@@ -40,7 +40,11 @@
 
 
                 <h4 class="list-group-item-heading">
-                    {{ contract.contract_type.name }}
+                    {% if contract.contract_type %}
+                        {{ contract.contract_type_name|default:contract.contract_type.name }}
+                    {% else %}
+                        -/-
+                    {% endif %}
 
                     <small>
                         {{ contract.date_start }}

@@ -35,6 +35,12 @@ Progression requirements can now reference the top of the prescribed range via t
   reset forms, as an alternative to Google reCAPTCHA. The `CAPTCHA_PROVIDER`
   setting selects reCAPTCHA, Turnstile or no captcha, see the settings page in
   the docs.
+* Gym contracts now keep reviewable revisions. A save from an outdated edit form
+  is preserved as a pending conflict instead of overwriting a newer amount; a
+  manager can review the original terms and submitted input, add a resolution
+  note, and confirm the change. Contract types can be retired so they disappear
+  from future choices while referenced contracts retain the type name and
+  description captured at agreement time.
 
 ### Bug fixes
 
@@ -67,6 +73,10 @@ Progression requirements can now reference the top of the prescribed range via t
   trophies that are not repeatable as unearned.
 * Creating guest accounts with demo entries is now limited to 10 per IP address
   and day. Above that, visitors get an empty guest account.
+* Saving a contract from a stale edit page no longer silently overwrites a newer
+  amount. Deleting a contract type referenced by contracts now retires the type
+  instead of cascading to those contracts, and renaming a type no longer changes
+  the historical type terms shown on existing contract details.
 
 ## New settings
 *(for self-hoster)*

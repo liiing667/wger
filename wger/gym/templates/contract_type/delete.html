@@ -1,0 +1,33 @@
+{% load i18n %}
+
+<h4>{{ title }}</h4>
+{% if contract_count %}
+    <div class="alert alert-warning">
+        {% blocktranslate count contract_count=contract_count %}
+            This type is referenced by {{ contract_count }} contract. It cannot be deleted without
+            removing those contracts. Confirming this action retires the type instead: it will no
+            longer be offered for new contracts, while existing contracts retain their agreed terms.
+        {% plural %}
+            This type is referenced by {{ contract_count }} contracts. It cannot be deleted without
+            removing those contracts. Confirming this action retires the type instead: it will no
+            longer be offered for new contracts, while existing contracts retain their agreed terms.
+        {% endblocktranslate %}
+    </div>
+{% else %}
+    <p>{% translate 'Are you sure you want to delete this? This action cannot be undone.' %}</p>
+{% endif %}
+
+<form method="post" action="{% url 'gym:contract_type:delete' object.pk %}">
+    {% csrf_token %}
+    <button type="submit" class="btn {% if contract_count %}btn-warning{% else %}btn-danger{% endif %} btn-block"
+            data-disable-on-submit>
+        {% if contract_count %}
+            {% translate 'Retire and preserve contracts' %}
+        {% else %}
+            {% translate 'Yes, delete' %}
+        {% endif %}
+    </button>
+    <button type="button" class="btn btn-light btn-block" data-bs-dismiss="modal">
+        {% translate 'Cancel' %}
+    </button>
+</form>

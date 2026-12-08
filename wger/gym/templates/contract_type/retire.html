@@ -1,0 +1,27 @@
+{% load i18n %}
+
+<h4>{{ title }}</h4>
+<p>
+    {% blocktranslate count contract_count=contract_count %}
+        This type is referenced by {{ contract_count }} contract. Retiring it only removes it
+        from future contract choices; existing contracts keep the type name and description they
+        agreed to.
+    {% plural %}
+        This type is referenced by {{ contract_count }} contracts. Retiring it only removes it
+        from future contract choices; existing contracts keep the type name and description they
+        agreed to.
+    {% endblocktranslate %}
+</p>
+<p>
+    <strong>{% translate 'Type name' %}:</strong> {{ contract_type.name }}
+</p>
+
+<form method="post" action="{% url 'gym:contract_type:retire' contract_type.pk %}">
+    {% csrf_token %}
+    <button type="submit" class="btn btn-warning btn-block" data-disable-on-submit>
+        {% translate 'Retire type' %}
+    </button>
+    <button type="button" class="btn btn-light btn-block" data-bs-dismiss="modal">
+        {% translate 'Cancel' %}
+    </button>
+</form>

@@ -18,12 +18,14 @@
 import logging
 
 # Django
+from django.contrib import messages
 from django.contrib.auth.mixins import (
     LoginRequiredMixin,
     PermissionRequiredMixin,
 )
+from django.db.models import ProtectedError
 from django.http.response import HttpResponseForbidden
-from django.shortcuts import get_object_or_404
+from django.shortcuts import get_object_or_404, redirect
 from django.urls import reverse
 from django.utils.translation import (
     gettext as _,
@@ -33,7 +35,9 @@ from django.views.generic import (
     CreateView,
     DeleteView,
     ListView,
+    TemplateView,
     UpdateView,
+    View,
 )
 
 # wger
@@ -131,6 +135,7 @@ class DeleteView(WgerDeleteMixin, LoginRequiredMixin, PermissionRequiredMixin, D
 
     model = ContractType
     permission_required = 'gym.delete_contracttype'
+    template_name = 'contract_type/delete.html'
 
     def dispatch(self, request, *args, **kwargs):
         """
@@ -157,7 +162,97 @@ class DeleteView(WgerDeleteMixin, LoginRequiredMixin, PermissionRequiredMixin, D
         """
         context = super(DeleteView, self).get_context_data(**kwargs)
         context['title'] = _('Delete {0}').format(self.object)
+        context['contract_count'] = self.object.contract_set.count()
         return context
+
+    def post(self, request, *args, **kwargs):
+        """
+        Delete unused types, but retire referenced types to preserve contracts.
+        """
+        self.object = self.get_object()
+        if self.object.contract_set.exists():
+            self.object.retire(request.user)
+            messages.success(
+                request,
+                _(
+                    'Contract type "{0}" is used by contracts. It was retired instead of '
+                    'deleted; existing contracts keep their agreed terms.'
+                ).format(self.object.name),
+            )
+            return redirect(self.get_success_url())
+
+        try:
+            return super().post(request, *args, **kwargs)
+        except ProtectedError:
+            messages.error(
+                request,
+                _(
+                    'Contract type "{0}" is referenced and cannot be deleted. Retire it instead.'
+                ).format(self.object.name),
+            )
+            return redirect(self.get_success_url())
+
+
+class RetireView(LoginRequiredMixin, PermissionRequiredMixin, TemplateView):
+    """
+    Confirm retirement of a contract type.
+    """
+
+    model = ContractType
+    template_name = 'contract_type/retire.html'
+    permission_required = 'gym.change_contracttype'
+    contract_type = None
+
+    def dispatch(self, request, *args, **kwargs):
+        if not request.user.is_authenticated:
+            return HttpResponseForbidden()
+
+        self.contract_type = self.get_object()
+        if request.user.userprofile.gym_id != self.contract_type.gym_id:
+            return HttpResponseForbidden()
+        return super().dispatch(request, *args, **kwargs)
+
+    def get_object(self):
+        return get_object_or_404(ContractType, pk=self.kwargs['pk'])
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context['title'] = _('Retire {0}').format(self.contract_type)
+        context['contract_type'] = self.contract_type
+        context['contract_count'] = self.contract_type.contract_set.count()
+        return context
+
+    def post(self, request, *args, **kwargs):
+        self.contract_type.retire(request.user)
+        messages.success(
+            request,
+            _(
+                'Contract type "{0}" is retired. It is no longer offered for new contracts; '
+                'existing contracts remain readable.'
+            ).format(self.contract_type.name),
+        )
+        return redirect(
+            reverse('gym:contract_type:list', kwargs={'gym_pk': self.contract_type.gym_id})
+        )
+
+
+class ReactivateView(LoginRequiredMixin, PermissionRequiredMixin, View):
+    """
+    Make a retired contract type available for new contracts again.
+    """
+
+    permission_required = 'gym.change_contracttype'
+
+    def post(self, request, pk):
+        contract_type = get_object_or_404(ContractType, pk=pk)
+        if request.user.userprofile.gym_id != contract_type.gym_id:
+            return HttpResponseForbidden()
+        contract_type.reactivate()
+        messages.success(
+            request,
+            _('Contract type "{0}" is active again for new contracts.').format(contract_type.name),
+        )
+        return redirect(reverse('gym:contract_type:list', kwargs={'gym_pk': contract_type.gym_id}))
 
 
 class ListView(LoginRequiredMixin, PermissionRequiredMixin, ListView):

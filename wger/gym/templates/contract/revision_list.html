@@ -1,0 +1,114 @@
+{% extends "base.html" %}
+{% load i18n wger_extras django_bootstrap_breadcrumbs %}
+
+{% block title %}{% translate 'Contract revisions' %} #{{ contract.pk }}{% endblock %}
+
+{% block breadcrumbs %}
+    {{ block.super }}
+
+    {% if perms.gym.manage_gyms %}
+        {% breadcrumb "Gyms" "gym:gym:list" %}
+    {% endif %}
+    {% breadcrumb_raw contract.member.userprofile.gym "gym:gym:user-list" contract.member.userprofile.gym.pk %}
+    {% breadcrumb_raw contract.member|format_username "core:user:overview" contract.member.pk %}
+    {% breadcrumb "Contracts" "gym:contract:list" contract.member.pk %}
+    {% breadcrumb "Revision history" "gym:contract:revisions" contract.pk %}
+{% endblock %}
+
+{% block content %}
+    <div class="d-flex justify-content-between align-items-center mb-3">
+        <p class="mb-0">
+            <a href="{% url 'gym:contract:view' contract.pk %}">
+                {% translate 'Current contract' %} #{{ contract.pk }}
+            </a>
+            {% translate 'Current amount' %}: {{ contract.amount }}
+        </p>
+        <a class="btn btn-primary btn-sm" href="{% url 'gym:contract:edit' contract.pk %}">
+            {% translate 'Edit contract' %}
+        </a>
+    </div>
+
+    {% if pending_revisions %}
+        <div class="alert alert-warning">
+            {% blocktranslate count pending_count=pending_revisions|length %}
+                There is {{ pending_count }} unconfirmed change. It is not part of the effective contract yet.
+            {% plural %}
+                There are {{ pending_count }} unconfirmed changes. They are not part of the effective contract yet.
+            {% endblocktranslate %}
+        </div>
+    {% endif %}
+
+    <div class="table-responsive">
+        <table class="table table-hover align-middle">
+            <thead>
+            <tr>
+                <th>{% translate 'Revision' %}</th>
+                <th>{% translate 'Type' %}</th>
+                <th>{% translate 'Status' %}</th>
+                <th>{% translate 'Submitted by' %}</th>
+                <th>{% translate 'Submitted at' %}</th>
+                <th>{% translate 'Changes' %}</th>
+                <th>{% translate 'Explanation' %}</th>
+                <th></th>
+            </tr>
+            </thead>
+            <tbody>
+            {% for revision in revision_list %}
+                <tr class="{% if revision.is_pending %}table-warning{% endif %}">
+                    <td>
+                        #{{ revision.pk }}
+                        {% if revision.sequence %}
+                            <small class="text-muted">/ {{ revision.sequence }}</small>
+                        {% endif %}
+                    </td>
+                    <td>{{ revision.get_kind_display }}</td>
+                    <td>
+                        {% if revision.status == 'pending' %}
+                            <span class="badge text-bg-warning">{{ revision.get_status_display }}</span>
+                        {% elif revision.status == 'effective' %}
+                            <span class="badge text-bg-success">{{ revision.get_status_display }}</span>
+                        {% else %}
+                            <span class="badge text-bg-secondary">{{ revision.get_status_display }}</span>
+                        {% endif %}
+                    </td>
+                    <td>{{ revision.submitted_by|format_username }}</td>
+                    <td>{{ revision.submitted_at|date:'Y-m-d H:i' }}</td>
+                    <td style="max-width: 280px;">
+                        {% if revision.is_pending %}
+                            {% for change in revision.proposed_changes %}
+                                <div>{{ change.label }}: {{ change.old }} &rarr; {{ change.new }}</div>
+                            {% empty %}
+                                <span class="text-muted">-/-</span>
+                            {% endfor %}
+                        {% else %}
+                            {% for change in revision.changes %}
+                                <div>{{ change.label }}: {{ change.old }} &rarr; {{ change.new }}</div>
+                            {% empty %}
+                                <span class="text-muted">-/-</span>
+                            {% endfor %}
+                        {% endif %}
+                    </td>
+                    <td style="max-width: 260px;" class="text-truncate" title="{{ revision.explanation }}">
+                        {{ revision.explanation|default:'-/-' }}
+                    </td>
+                    <td class="text-end">
+                        {% if revision.is_pending %}
+                            <a class="btn btn-warning btn-sm" href="{{ revision.get_review_url }}">
+                                {% translate 'Review' %}
+                            </a>
+                        {% else %}
+                            <a class="btn btn-outline-primary btn-sm" href="{{ revision.get_absolute_url }}">
+                                {% translate 'View' %}
+                            </a>
+                        {% endif %}
+                    </td>
+                </tr>
+            {% empty %}
+                <tr>
+                    <td colspan="8">{% translate 'No revisions found.' %}</td>
+                </tr>
+            {% endfor %}
+            </tbody>
+        </table>
+    </div>
+{% endblock %}

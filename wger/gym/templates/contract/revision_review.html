@@ -1,0 +1,107 @@
+{% extends "base.html" %}
+{% load i18n wger_extras django_bootstrap_breadcrumbs %}
+
+{% block title %}{% translate 'Review contract change' %} #{{ object.pk }}{% endblock %}
+
+{% block breadcrumbs %}
+    {{ block.super }}
+
+    {% if perms.gym.manage_gyms %}
+        {% breadcrumb "Gyms" "gym:gym:list" %}
+    {% endif %}
+    {% breadcrumb_raw object.contract.member.userprofile.gym "gym:gym:user-list" object.contract.member.userprofile.gym.pk %}
+    {% breadcrumb_raw object.contract.member|format_username "core:user:overview" object.contract.member.pk %}
+    {% breadcrumb "Contracts" "gym:contract:list" object.contract.member.pk %}
+    {% breadcrumb "Revision history" "gym:contract:revisions" object.contract.pk %}
+    {% breadcrumb "Conflict review" "gym:contract:revision-review" object.pk %}
+{% endblock %}
+
+{% block content %}
+    <div class="alert alert-warning">
+        <h4 class="alert-heading">{% translate 'This change needs review' %}</h4>
+        <p class="mb-0">
+            {% translate 'The submitted form used an older contract version. The manager input is preserved below, but the contract terms have not changed yet.' %}
+        </p>
+    </div>
+
+    <div class="card mb-4">
+        <div class="card-body">
+            <dl class="row mb-0">
+                <dt class="col-sm-3">{% translate 'Contract' %}</dt>
+                <dd class="col-sm-9">
+                    <a href="{% url 'gym:contract:view' object.contract.pk %}">#{{ object.contract.pk }}</a>
+                    ({{ object.contract.member|format_username }})
+                </dd>
+                <dt class="col-sm-3">{% translate 'Submitted by' %}</dt>
+                <dd class="col-sm-9">{{ object.submitted_by|format_username }}</dd>
+                <dt class="col-sm-3">{% translate 'Submitted at' %}</dt>
+                <dd class="col-sm-9">{{ object.submitted_at|date:'Y-m-d H:i' }}</dd>
+                <dt class="col-sm-3">{% translate 'Form version' %}</dt>
+                <dd class="col-sm-9">{{ object.base_version }} / {% translate 'current' %} {{ object.contract.version }}</dd>
+                {% if object.explanation %}
+                    <dt class="col-sm-3">{% translate 'Manager note' %}</dt>
+                    <dd class="col-sm-9" style="white-space: pre-line;">{{ object.explanation }}</dd>
+                {% endif %}
+            </dl>
+        </div>
+    </div>
+
+    <h3>{% translate 'Original agreement and submitted input' %}</h3>
+    <div class="table-responsive">
+        <table class="table table-bordered table-striped align-middle">
+            <thead>
+            <tr>
+                <th style="width: 18%;">{% translate 'Field' %}</th>
+                <th style="width: 36%;">{% translate 'Original agreement' %}</th>
+                <th style="width: 36%;">{% translate 'Manager input' %}</th>
+                <th style="width: 10%;">{% translate 'Status' %}</th>
+            </tr>
+            </thead>
+            <tbody>
+            {% for row in comparison_rows %}
+                <tr class="{% if row.changed %}table-warning{% endif %}">
+                    <th>{{ row.label }}</th>
+                    <td>{{ row.old }}</td>
+                    <td>{{ row.new }}</td>
+                    <td>
+                        {% if row.changed %}
+                            <span class="badge text-bg-warning">{% translate 'Changed' %}</span>
+                        {% else %}
+                            <span class="text-muted">{% translate 'Same' %}</span>
+                        {% endif %}
+                    </td>
+                </tr>
+            {% endfor %}
+            </tbody>
+        </table>
+    </div>
+
+    <form method="post" action="{% url 'gym:contract:revision-confirm' object.pk %}" class="mt-4">
+        {% csrf_token %}
+        <div class="mb-3">
+            <label class="form-label" for="id_explanation">{% translate 'Resolution note' %}</label>
+            <textarea class="form-control" id="id_explanation" name="explanation" rows="3"
+                      maxlength="1000">{{ resolution_form.explanation.value|default:object.explanation }}</textarea>
+            <div class="form-text">
+                {% translate 'The note and the field comparison are stored in the revision history.' %}
+            </div>
+        </div>
+        <button type="submit" class="btn btn-success" data-disable-on-submit>
+            <span class="{% fa_class 'check' %}"></span>
+            {% translate 'Confirm and apply manager input' %}
+        </button>
+    </form>
+
+    <form method="post" action="{% url 'gym:contract:revision-discard' object.pk %}"
+          class="d-inline mt-2" data-disable-on-submit>
+        {% csrf_token %}
+        <button type="submit" class="btn btn-outline-danger">
+            <span class="{% fa_class 'times' %}"></span>
+            {% translate 'Discard change' %}
+        </button>
+    </form>
+
+    <a class="btn btn-light mt-2" href="{% url 'gym:contract:revisions' object.contract.pk %}">
+        {% translate 'Back to revision history' %}
+    </a>
+{% endblock %}

@@ -18,91 +18,133 @@
 
 
 {% block content %}
-<table class="table">
-    {% if object.contract_type %}
-    <tr>
-        <th style="width: 20%;">{% translate 'Contract is active' %}</th>
-        <td colspan="3">
-            {% if object.is_active %}
-                <span class="{% fa_class 'check' %}"></span>
-            {% else %}
-                <span class="{% fa_class 'times' %}"></span>
-            {% endif %}
-        </td>
-    </tr>
-    <tr>
-        <th>{% translate 'Contract type' %}</th>
-        <td colspan="3">{{ object.contract_type.name|default:'-/-' }}</td>
-    </tr>
+    {% if pending_revisions %}
+        <div class="alert alert-warning">
+            <strong>{% translate 'Unconfirmed contract changes' %}</strong>
+            <ul class="mb-0">
+                {% for revision in pending_revisions %}
+                    <li>
+                        #{{ revision.pk }}:
+                        <a href="{{ revision.get_review_url }}">{% translate 'Review the preserved manager input' %}</a>
+                    </li>
+                {% endfor %}
+            </ul>
+            <div class="mt-1">
+                {% translate 'These submissions are not part of the effective contract until confirmed.' %}
+            </div>
+        </div>
     {% endif %}
 
-    {% if object.options.exists %}
-    <tr>
-        <th>{% translate "Options" %}</th>
-        <td colspan="3">
-            {% for option in object.options.all %}
-            {{ option }}<br>
-            {% endfor %}
-        </td>
-    </tr>
-    {% endif %}
-    <tr>
-        <th>{% translate 'Name' %}</th>
-        <td>
-            {{ object.member.last_name }},
-            {{ object.member.first_name }}
-        </td>
-        <th>{% translate 'Username' %}</th>
-        <td>{{ object.member }}</td>
-    </tr>
-    <tr>
-        <th>{% translate 'Amount' %}</th>
-        <td>
-            {{ object.amount|default:'-/-' }}
-        </td>
-        <th>{% translate 'Payment type' %}</th>
-        <td>
-            {{ object.get_payment_display }}
-        </td>
-    </tr>
-    <tr>
-        <th>{% translate 'Start date' %}</th>
-        <td>{{ object.date_start|default:'-/-' }}</td>
-        <th>{% translate 'End date' %}</th>
-        <td>{{ object.date_end|default:'-/-' }}</td>
-    </tr>
-    <tr>
-        <th>{% translate 'Phone' %}</th>
-        <td>{{ object.phone }}</td>
-        <th>{% translate 'Email' %}</th>
-        <td>
-            {% if object.email %}
-                <a href="mailto:{{ object.email }}">{{ object.email }}</a>
-            {% else %}
-                -/-
-            {% endif %}
-        </td>
-    </tr>
-    <tr>
-        <th>{% translate 'Address' %}</th>
-        <td>
-            {{object.zip_code}} {{object.city}}<br>
-            {{object.street}}
-        </td>
-        <th>{% translate 'Profession' %}</th>
-        <td>{{ object.profession }}</td>
-    </tr>
-    <tr>
-        <th>{% translate 'Note' %}</th>
-        <td colspan="3" style="white-space: pre-line;">{{ object.note }}</td>
-    </tr>
-</table>
+    <table class="table">
+        <tr>
+            <th style="width: 20%;">{% translate 'Contract is active' %}</th>
+            <td colspan="3">
+                {% if object.is_active %}
+                    <span class="{% fa_class 'check' %}"></span>
+                {% else %}
+                    <span class="{% fa_class 'times' %}"></span>
+                {% endif %}
+            </td>
+        </tr>
+        <tr>
+            <th>{% translate 'Contract type' %}</th>
+            <td colspan="3">
+                {% if object.contract_type %}
+                    {{ object.contract_type_name|default:object.contract_type.name }}
+                {% else %}
+                    -/-
+                {% endif %}
+                {% if object.contract_type and not object.contract_type.is_active %}
+                    <span class="badge text-bg-secondary ms-2">{% translate 'Retired type' %}</span>
+                {% endif %}
+            </td>
+        </tr>
+        <tr>
+            <th>{% translate 'Type terms at agreement' %}</th>
+            <td colspan="3" style="white-space: pre-line;">
+                {{ object.contract_type_description|default:'-/-' }}
+            </td>
+        </tr>
+
+        {% if object.options.exists %}
+            <tr>
+                <th>{% translate "Options" %}</th>
+                <td colspan="3">
+                    {% for option in object.options.all %}
+                        {{ option }}<br>
+                    {% endfor %}
+                </td>
+            </tr>
+        {% endif %}
+        <tr>
+            <th>{% translate 'Name' %}</th>
+            <td>
+                {{ object.member.last_name }},
+                {{ object.member.first_name }}
+            </td>
+            <th>{% translate 'Username' %}</th>
+            <td>{{ object.member }}</td>
+        </tr>
+        <tr>
+            <th>{% translate 'Amount' %}</th>
+            <td>
+                {{ object.amount|default:'-/-' }}
+            </td>
+            <th>{% translate 'Payment type' %}</th>
+            <td>
+                {{ object.get_payment_display }}
+            </td>
+        </tr>
+        <tr>
+            <th>{% translate 'Start date' %}</th>
+            <td>{{ object.date_start|default:'-/-' }}</td>
+            <th>{% translate 'End date' %}</th>
+            <td>{{ object.date_end|default:'-/-' }}</td>
+        </tr>
+        <tr>
+            <th>{% translate 'Phone' %}</th>
+            <td>{{ object.phone|default:'-/-' }}</td>
+            <th>{% translate 'Email' %}</th>
+            <td>
+                {% if object.email %}
+                    <a href="mailto:{{ object.email }}">{{ object.email }}</a>
+                {% else %}
+                    -/-
+                {% endif %}
+            </td>
+        </tr>
+        <tr>
+            <th>{% translate 'Address' %}</th>
+            <td>
+                {{ object.zip_code }} {{ object.city }}<br>
+                {{ object.street }}
+            </td>
+            <th>{% translate 'Profession' %}</th>
+            <td>{{ object.profession|default:'-/-' }}</td>
+        </tr>
+        <tr>
+            <th>{% translate 'Note' %}</th>
+            <td colspan="3" style="white-space: pre-line;">{{ object.note|default:'-/-' }}</td>
+        </tr>
+        <tr>
+            <th>{% translate 'Revisions' %}</th>
+            <td colspan="3">
+                <a href="{% url 'gym:contract:revisions' object.pk %}">
+                    {% translate 'View revision history' %}
+                </a>
+                ({{ object.revisions.count }})
+            </td>
+        </tr>
+    </table>
 {% endblock %}
 
 
 
 
 {% block options %}
+    <a class="btn btn-light btn-sm" href="{% url 'gym:contract:revisions' object.pk %}">
+        {% translate 'Revisions' %}
+    </a>
     {% translate 'Edit' as text %}
     {% url 'gym:contract:edit' object.pk as url %}
     {% modal_link url=url text=text %}

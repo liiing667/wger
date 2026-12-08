@@ -184,6 +184,31 @@ patterns_contracts = [
         contract.ListView.as_view(),
         name='list',
     ),
+    path(
+        'revisions/<int:contract_pk>',
+        contract.RevisionListView.as_view(),
+        name='revisions',
+    ),
+    path(
+        'revision/<int:pk>',
+        contract.RevisionDetailView.as_view(),
+        name='revision-detail',
+    ),
+    path(
+        'revision/<int:pk>/review',
+        contract.RevisionReviewView.as_view(),
+        name='revision-review',
+    ),
+    path(
+        'revision/<int:pk>/confirm',
+        contract.RevisionConfirmView.as_view(),
+        name='revision-confirm',
+    ),
+    path(
+        'revision/<int:pk>/discard',
+        contract.RevisionDiscardView.as_view(),
+        name='revision-discard',
+    ),
 ]
 
 # sub patterns for contract types
@@ -202,6 +227,16 @@ patterns_contract_types = [
         'delete/<int:pk>',
         contract_type.DeleteView.as_view(),
         name='delete',
+    ),
+    path(
+        'retire/<int:pk>',
+        contract_type.RetireView.as_view(),
+        name='retire',
+    ),
+    path(
+        'reactivate/<int:pk>',
+        contract_type.ReactivateView.as_view(),
+        name='reactivate',
     ),
     path(
         'list/<int:gym_pk>',

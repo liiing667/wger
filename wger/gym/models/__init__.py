@@ -21,6 +21,7 @@ from .contract import (
     ContractOption,
     ContractType,
 )
+from .contract_revision import ContractRevision
 from .gym import Gym
 from .gym_config import GymConfig
 from .user_config import (
